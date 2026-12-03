@@ -1,282 +1,251 @@
-import io
 import hashlib
 import json
 import os
-from datetime import datetime, timezone
-from zipfile import ZipFile
 import pandas as pd
 import plotly.express as px
 import streamlit as st
-from core.engine import MODULES, inspect_code, run_model, portfolio_table
+from core.engine import run_model, portfolio_table
 from core.ai import respond
+from core.targets import return_targets
 
-st.set_page_config(page_title='ATLAS · Portfolio Intelligence', page_icon='◈', layout='wide')
+st.set_page_config(page_title='Universal | Portfolio Manager', page_icon='🌐', layout='wide')
 st.markdown('''<style>
-.stApp{background:#f6f5f1} .block-container{padding-top:2rem;max-width:1700px} h1,h2,h3{color:#152a43} h1{font-family:Georgia,serif;font-weight:500;letter-spacing:-1px} [data-testid="stSidebar"]{background:#14243c} [data-testid="stSidebar"] *{color:#f6f5f1} .brand{background:#14243c;color:white;padding:22px 28px;border-radius:8px;font:25px Georgia;margin-bottom:25px}.brand span{color:#cf9369}.brand small{font:12px Arial;color:#c2cede;margin-left:20px}.stButton>button[kind="primary"]{background:#b87347;border:0}.stMetric{background:white;border:1px solid #dee2e7;border-radius:8px;padding:16px} [data-testid="stTabs"]{margin-top:15px} div[data-testid="stVerticalBlockBorderWrapper"]{background:#fff} .eyebrow{font-size:11px;letter-spacing:2px;color:#7b8899}.muted{color:#748195} .stDownloadButton button{width:100%}
-</style>''', unsafe_allow_html=True)
-for k,v in {'messages':[], 'results':{}, 'uploads':{}, 'logs':[], 'shortlist':[], 'data_files':{}, 'preferences':''}.items():
+.stApp{background:#f3f7ff;color:#102447}.block-container{max-width:1600px;padding-top:2rem}h1,h2,h3{color:#102447}h1{letter-spacing:-1px}[data-testid="stSidebar"]{background:#09224b}[data-testid="stSidebar"] *{color:white}div[data-testid="stMetric"]{background:white;border:1px solid #d5e2fa;border-radius:12px;padding:18px}div[data-testid="stVerticalBlockBorderWrapper"]{border-radius:14px}button[kind="primary"]{background:#075dff;color:white}.stButton button{border-radius:8px}p,label{font-size:1rem}.brand{font-size:1.65rem;font-weight:800;letter-spacing:1px}.subtitle{color:#647998}
+</style>''',unsafe_allow_html=True)
+DEFAULTS={'age':35,'risk_aversion':3.0,'wealth':250000.0,'income':90000.0,'horizon':25,'retirement_age':65,'currency':'CAD','reserve':30000.0,'esg':0,'expenses':45000.0,'wage_growth':2.0,'expense_growth':2.0,'inheritance':0.0,'messages':[],'results':{},'proposals':[],'preferences':'','tickers':'','demo':False,'allow_short':False,'custom_return':False,'desired_return_pct':8.0}
+for k,v in DEFAULTS.items():
     if k not in st.session_state: st.session_state[k]=v
 
-def secret(name, default=''):
-    try: return st.secrets.get(name, os.getenv(name,default))
-    except (FileNotFoundError, KeyError): return os.getenv(name,default)
+def secret(k,d=''):
+    try:return st.secrets.get(k,os.getenv(k,d))
+    except (FileNotFoundError,KeyError):return os.getenv(k,d)
 
-def record(module, payload):
-    try:
-        result=run_model(module,payload)
-    except Exception as exc:
-        result={'status':'error','message':str(exc)}
-    st.session_state.results[module]=result
-    st.session_state.logs.append({'time':datetime.now(timezone.utc).isoformat(),'module':module,'result':result})
-    if result['status']=='ok': st.success(f'{module}: completed')
-    else: st.warning(result.get('message', result['status']))
-    return result
+# Preserve widget values when their page is not rendered.
+for persistent_key in list(DEFAULTS) + ['universe','confidence','risk_days','max_var','max_es','rf','inflation','gross','frequency','after_shock','eq_shock','yield_shock','fx_shock']:
+    if persistent_key in st.session_state:
+        st.session_state[persistent_key] = st.session_state[persistent_key]
 
-def show_result(module):
+def apply_proposal(p):
+    for k,v in p.get('values',{}).items():
+        if k in {'risk_aversion','expenses','wage_growth','expense_growth','reserve','tickers'}:st.session_state[k]=v
+    st.session_state.proposals=[]
+    st.session_state.results={}
+
+with st.sidebar:
+    st.markdown('<div class="brand">◈ UNIVERSAL</div>',unsafe_allow_html=True)
+    st.caption('Investment research workspace')
+    st.divider()
+    page=st.radio('Workspace',['Client & AI','Portfolio','Risk & Rebalancing'],label_visibility='collapsed')
+    st.divider()
+    st.toggle('Preview illustrative portfolio',key='demo',help='Shows sample holdings and metrics, never calculated client results.')
+    key=secret('OPENAI_API_KEY');enabled=str(secret('ENABLE_AI',False)).lower() in {'true','1','yes'}
+    model=secret('OPENAI_MODEL','gpt-4.1')
+    st.caption('AI connected' if key and enabled else 'AI not connected · configure server Secrets')
+    st.caption('Research simulation · no live trading')
+
+# All inputs are session-backed so navigation retains the profile.
+def snapshot():
+    s=st.session_state
+    payload = {'schema_version':'2.0','client':{'age':s.age,'risk_aversion':s.risk_aversion,'wealth':s.wealth,'annual_gross_income':s.income,'horizon_years':s.horizon,'retirement_age':s.retirement_age,'base_currency':s.currency,'emergency_reserve':s.reserve,'wealth_includes_reserve':True,'deployable_wealth':max(0,s.wealth-s.reserve),'esg_strength':s.esg,'annual_expenses':s.expenses,'wage_growth':s.wage_growth/100,'expense_growth':s.expense_growth/100,'inheritance_target':s.inheritance},'preferences':s.preferences,'market':{'universe':s.get('universe','US only'),'reviewed_tickers':[t.strip().upper() for t in s.tickers.split(',') if t.strip()],'risk_free_rate':s.get('rf',3.0)/100,'inflation':s.get('inflation',2.0)/100,'forecast_method':'Team model pending','fx_quote':'CAD per USD'},'risk':{'confidence':s.get('confidence',0.95),'horizon_trading_days':s.get('risk_days',21),'max_var':s.get('max_var',10.0)/100,'max_es':s.get('max_es',15.0)/100},'constraints':{'allow_short':s.allow_short,'allow_borrowing':False,'allow_negative_cash':False,'use_short_proceeds_for_longs':False,'short_collateral_required':True,'funding_limit':'deployable_wealth'},'policy':{'rebalance_frequency':s.get('frequency','Quarterly'),'shock_review':s.get('after_shock',True)},'stress':{'equity_return':s.get('eq_shock',-20.0)/100,'yield_delta_bps':s.get('yield_shock',100),'fx_return':s.get('fx_shock',5.0)/100},'goals':s.get('goals',[]),'results':dict(s.results)}
+    payload['constraints'].update(return_targets(s.results.get('required_return',{}),s.custom_return,s.desired_return_pct))
+    payload['constraints']['use_custom_return_target']=s.custom_return
+    return payload
+
+def invalidate():
+    p=snapshot();p.pop('results')
+    for derived in ['required_return','minimum_expected_return','return_target_status']:
+        p['constraints'].pop(derived,None)
+    digest=hashlib.sha256(json.dumps(p,sort_keys=True).encode()).hexdigest()
+    if st.session_state.get('fingerprint') not in (None,digest):st.session_state.results={}
+    st.session_state.fingerprint=digest
+
+def run(module):
+    invalidate()
+    try:r=run_model(module,snapshot())
+    except Exception as e:r={'status':'error','message':str(e)}
+    st.session_state.results[module]=r
+    if r['status']!='ok':st.warning(r.get('message','Model unavailable'))
+    return r
+
+def result(module):
     r=st.session_state.results.get(module)
     if r:
-        with st.expander(f'{module} · {r["status"]}'):st.json(r)
+        with st.expander(module.replace('_',' ').title()+' · '+r['status']):st.json(r)
 
-st.markdown('<div class="brand">ATLAS <span>/</span> Portfolio Intelligence <small>ECON 9536 · Research workspace</small></div>',unsafe_allow_html=True)
-with st.sidebar:
-    st.header('Workspace')
-    st.caption('Python + Streamlit')
-    st.info('Framework ready. Financial models await your team’s code.')
-    st.markdown('**Workflow**\n\nClient needs → Cash flows → Required return → AI shortlist → Forecasts → Optimize → Monitor')
-    st.divider()
-    st.caption('AI settings')
-    enabled=secret('ENABLE_AI',False)
-    enabled=str(enabled).lower() in {'true','1','yes'}
-    api_key=secret('OPENAI_API_KEY')
-    model=secret('OPENAI_MODEL','gpt-4.1')
-    st.write('● Connected' if api_key and enabled else '○ Not connected')
-    st.caption(f'Model: {model}')
-    st.caption('Configure OPENAI_API_KEY and ENABLE_AI in server Secrets. Do not paste keys into chat or source uploads.')
+def charts(df,title):
+    if df.empty:st.info('No positions in this asset class.');return
+    df=df.copy();df['absolute_exposure']=df.weight.abs()
+    if df.absolute_exposure.sum()==0:st.info('No exposure.');return
+    short=(df.weight<0).any()
+    fig=px.pie(df,names='ticker',values='absolute_exposure',hole=.62,title=title+(' · absolute exposure' if short else ''),color_discrete_sequence=['#075dff','#4d94ff','#8ac4ff','#173d85','#72ded5','#b2bfff'])
+    fig.update_layout(paper_bgcolor='rgba(0,0,0,0)',margin=dict(t=50,b=15,l=0,r=0),height=330)
+    st.plotly_chart(fig,width='stretch')
+    if short:
+        st.caption('Pie slices are |weight| / sum(|weight|), not signed allocation.')
+        st.plotly_chart(px.bar(df,x='ticker',y='weight',title='Signed portfolio weights'),width='stretch')
 
-st.markdown('<div class="eyebrow">CLIENT WORKSPACE / NEW PLAN</div>',unsafe_allow_html=True)
-st.title('A portfolio built around your client.')
-st.caption('Define the goals. Connect your models. Review the decisions.')
-left,right=st.columns([3.4,1.25],gap='large')
-with left:
-    tabs=st.tabs(['Client & accounts','Cash-flow plan','Models & data','Portfolio','Risk & macro','Rebalance','Compare'])
-    with tabs[0]:
+invalidate()
+
+if page=='Client & AI':
+    st.title('Client Profile & AI')
+    st.caption('Define the client, discuss assumptions, and build the investment plan.')
+    left,right=st.columns([1.4,1],gap='large')
+    with left:
         with st.container(border=True):
-            st.subheader('01 / Client profile')
-            a,b,c=st.columns(3)
-            name=a.text_input('Client / plan name','Education fund')
-            age=b.number_input('Age',18,100,42)
-            kids=c.number_input('Number of children',0,20,2)
-            a,b,c=st.columns(3)
-            wealth=a.number_input('Initial investable wealth',min_value=0.0,value=250000.0,step=1000.0)
-            income=b.number_input('Annual gross income',min_value=0.0,value=110000.0,step=1000.0)
-            horizon=c.number_input('Investment horizon · years',1,70,18)
+            st.subheader('Client profile')
             a,b=st.columns(2)
-            gamma=a.slider('Risk aversion · γ',0.5,10.0,3.0,0.5,help='Higher means more risk averse. Your model defines the mapping to asset weights.')
-            esg=b.slider('ESG preference strength',0,100,60)
+            a.number_input('Age',18,100,key='age');b.number_input('Risk aversion · A',.1,30.0,step=.1,key='risk_aversion')
             a,b=st.columns(2)
-            retire=a.number_input('Retirement age',18,100,65)
-            currency=b.selectbox('Base currency',['CAD','USD'])
+            a.number_input('Initial wealth · including reserve',min_value=0.0,step=1000.0,key='wealth');b.number_input('Annual gross income',min_value=0.0,step=1000.0,key='income')
+            a,b=st.columns(2)
+            a.number_input('Investment horizon · years',1,70,key='horizon');b.number_input('Retirement age',18,100,key='retirement_age')
+            a,b=st.columns(2)
+            a.selectbox('Base currency',['CAD','USD'],key='currency');b.number_input('Emergency cash reserve',min_value=0.0,step=1000.0,key='reserve')
+            st.slider('ESG preference strength',0,100,key='esg')
+            st.radio('Investment universe',['US only','International'],horizontal=True,key='universe')
+            st.toggle('Use a custom return target',key='custom_return')
+            st.number_input('Desired annual return · %',min_value=0.0,max_value=100.0,step=0.5,key='desired_return_pct',disabled=not st.session_state.custom_return)
+            st.caption('Annual nominal return in the base currency. The minimum is the higher of your desired return and the calculated funding requirement. This is an expected-return target, not a guarantee.')
+            st.toggle('Allow short selling',key='allow_short')
+            st.caption('No borrowing. Long purchases and required short collateral must fit within available investable wealth. Short-sale proceeds cannot fund extra long positions.')
+            st.text_area('Preferences, restrictions and qualitative needs',key='preferences')
+            if st.session_state.reserve>st.session_state.wealth:st.error('Emergency reserve exceeds initial wealth. Reconcile before running models.')
+            a,b=st.columns(2)
+            a.metric('Emergency reserve',f'{st.session_state.reserve:,.0f} {st.session_state.currency}')
+            b.metric('Available for investment',f'{max(0,st.session_state.wealth-st.session_state.reserve):,.0f} {st.session_state.currency}')
+        with st.expander('Cash-flow assumptions & future goals',expanded=True):
+            st.caption('AI proposals are editable assumptions. Gross income needs an explicit disposable-income assumption; tax calculations are outside this app.')
+            a,b=st.columns(2)
+            a.number_input('Annual expenses',min_value=0.0,step=1000.0,key='expenses');b.number_input('Annual wage growth · %',-20.0,30.0,key='wage_growth')
+            st.number_input('Annual expense growth · %',-10.0,30.0,key='expense_growth')
+            st.number_input('Terminal wealth / inheritance target',min_value=0.0,key='inheritance')
+            goals=st.data_editor(pd.DataFrame(st.session_state.get('goals',[]),columns=['purpose','year','amount']),num_rows='dynamic',key='goal_editor',width='stretch')
+            st.session_state.goals=json.loads(goals.to_json(orient='records'))
+            a,b=st.columns(2)
+            if a.button('Build cash-flow schedule'):run('cashflows')
+            if b.button('Find required return',type='primary'):run('required_return')
+            invalidate()
+            result('cashflows');result('required_return')
+            targets=snapshot()['constraints']
+            a,b,c=st.columns(3)
+            a.metric('Calculated required return', 'Pending' if targets['required_return'] is None else f"{targets['required_return']:.2%}")
+            b.metric('Desired return', 'Not set' if targets['desired_return'] is None else f"{targets['desired_return']:.2%}")
+            c.metric('Minimum expected return', 'Pending DCF' if targets['minimum_expected_return'] is None else f"{targets['minimum_expected_return']:.2%}")
+        with st.expander('Risk preferences'):
+            st.selectbox('VaR / ES confidence',[.95,.975,.99],format_func=lambda x:f'{x:.1%}',key='confidence')
+            st.number_input('Risk horizon · trading days',1,252,value=21,key='risk_days')
+            st.slider('Maximum acceptable VaR · % of wealth',.1,50.0,10.0,key='max_var')
+            st.slider('Maximum acceptable ES · % of wealth',.1,75.0,15.0,key='max_es')
+    with right:
         with st.container(border=True):
-            st.subheader('Accounts & tax')
-            a,b=st.columns(2)
-            tfsa=a.toggle('Client has a TFSA',True)
-            tax=b.slider('Effective realized capital gains tax · %',0.0,60.0,25.0,0.5)
-            a,b,c=st.columns(3)
-            balance=a.number_input('TFSA balance · CAD',min_value=0.0,value=35000.0 if tfsa else 0.0,disabled=not tfsa)
-            room=b.number_input('Available TFSA contribution room · CAD',min_value=0.0,value=12000.0 if tfsa else 0.0,disabled=not tfsa)
-            taxable=c.number_input('Taxable account balance',min_value=0.0,value=215000.0,step=1000.0)
-            if currency=='CAD' and abs((balance if tfsa else 0)+taxable-wealth)>0.01:
-                st.warning('Account balances do not match initial wealth. Reconcile before running financial models.')
-            st.caption('Tax rate is a model assumption. TFSA amounts remain CAD; cross-currency conversion and account eligibility belong in your tax model.')
-            holdings=st.data_editor(pd.DataFrame(columns=['ticker','account','quantity','price','cost_basis_total']),num_rows='dynamic',key='holdings',width='stretch')
-            st.caption('Holdings and cost basis are required for meaningful rebalancing and realized-gains calculations.')
-    with tabs[1]:
-        st.subheader('02 / Income, spending & financial goals')
-        st.caption('Positive amounts; direction determines the cash-flow sign. Income and expenses must not also be duplicated as contributions / withdrawals.')
-        flows=st.data_editor(pd.DataFrame([
-            {'purpose':'Salary','type':'Income','amount':110000.0,'start_year':1,'end_year':18,'frequency':'Annual','basis':'Today’s money'},
-            {'purpose':'Living expenses','type':'Expense','amount':70000.0,'start_year':1,'end_year':18,'frequency':'Annual','basis':'Today’s money'},
-            {'purpose':'Education','type':'Withdrawal','amount':150000.0,'start_year':12,'end_year':12,'frequency':'Once','basis':'Today’s money'},
-        ]),num_rows='dynamic',key='flows',width='stretch',column_config={
-            'type':st.column_config.SelectboxColumn(options=['Income','Expense','Contribution','Withdrawal']),
-            'frequency':st.column_config.SelectboxColumn(options=['Annual','Once']),
-            'basis':st.column_config.SelectboxColumn(options=['Today’s money','Future nominal']),
-            'amount':st.column_config.NumberColumn(min_value=0),
-            'start_year':st.column_config.NumberColumn(min_value=1), 'end_year':st.column_config.NumberColumn(min_value=1)})
+            st.subheader('✧ Universal AI')
+            st.caption('Discuss risk tolerance, expenses, wage growth and asset preferences.')
+            if not(key and enabled):st.info('Configure OPENAI_API_KEY and ENABLE_AI=true in Streamlit Secrets to connect the AI.')
+            with st.container(height=480):
+                for m in st.session_state.messages:
+                    with st.chat_message(m['role']):st.markdown(m['content'])
+            for p in st.session_state.proposals:
+                st.markdown('**Proposed assumptions**');st.json(p)
+                st.button('Apply proposed assumptions',on_click=apply_proposal,args=(p,))
+            share=st.checkbox('Send this client profile and results to OpenAI when chatting')
+            prompt=st.chat_input('Tell Universal about the client…',disabled=not(key and enabled and share))
+            if prompt:
+                invalidate();st.session_state.messages.append({'role':'user','content':prompt})
+                try:
+                    with st.spinner('Reviewing the plan…'):reply,traces=respond(key,model,st.session_state.messages,snapshot())
+                    st.session_state.messages.append({'role':'assistant','content':reply})
+                    for t in traces:
+                        if t['module']=='propose_assumptions':st.session_state.proposals=[t['result']]
+                        else:st.session_state.results[t['module']]=t['result']
+                    st.rerun()
+                except Exception:st.error('AI request failed. Check server Secrets, model access and API billing.')
+            st.caption('AI suggests assumptions and assets. Installed Python models calculate results.')
+elif page=='Portfolio':
+    st.title('Portfolio Overview')
+    st.caption('Review allocation, holdings, forecasts and currency exposure.')
+    with st.expander('Universe & model controls'):
+        st.text_input('Reviewed tickers · comma separated',key='tickers')
         a,b=st.columns(2)
-        inheritance=a.number_input('Terminal inheritance target',min_value=0.0,value=0.0)
-        basis=b.selectbox('Required-return reporting basis',['Nominal after tax','Real after tax'])
-        st.info('Your cash-flow adapter must reconcile gross income, income tax, spending and investable savings. The required-return solver will then use the resulting net schedule.')
-    with tabs[2]:
-        st.subheader('03 / Models & code')
-        st.caption('Upload your team’s Python modules or notebooks here. Uploads are staged for integration; they do not execute automatically.')
-        module=st.selectbox('Model slot',list(MODULES),format_func=lambda x:f'{x} — {MODULES[x]}')
-        code=st.file_uploader('Upload code · .py / .ipynb',type=['py','ipynb'],key='code_upload')
-        if code:
-            try:
-                inspected=inspect_code(code.name,code.getvalue())
-                st.write(inspected['syntax'])
-                st.caption('Top-level functions: '+(', '.join(inspected['functions']) or 'None detected'))
-                st.code(inspected['source'][:15000],language='python')
-                if st.button('Stage this version',type='primary'):
-                    st.session_state.uploads[module]={'filename':code.name,'bytes':code.getvalue(),'sha256':inspected['sha256']}
-                    st.success('Version staged. Download the integration bundle below; connect reviewed code to models/'+module+'.py and redeploy.')
-            except (ValueError,UnicodeError,KeyError) as exc:st.error(str(exc))
-        st.caption('Expected adapter contract')
-        st.code('def run(payload: dict) -> dict:\n    # Use client, accounts, flows, market, policy, risk, macro, results\n    return {"status": "ok", "your_output": ...}',language='python')
-        st.markdown('**Staged versions**')
-        st.dataframe([{'slot':k,'filename':v['filename'],'sha256':v['sha256'][:12],'state':'Staged — not installed'} for k,v in st.session_state.uploads.items()],width='stretch')
-        data=st.file_uploader('Model data / dependencies',type=['csv','xlsx','json','txt'],accept_multiple_files=True)
-        for f in data:
-            st.session_state.data_files[f.name]=f.getvalue()
-        st.caption('Data files are staged for your adapters; no dependency installation or arbitrary source execution occurs from a visitor upload.')
-        with st.expander('Market assumptions'):
-            a,b,c=st.columns(3)
-            rf=a.number_input('Risk-free rate · %',value=4.0,step=0.1)
-            inflation=b.number_input('Expected inflation · %',value=2.5,step=0.1)
-            mrp=c.number_input('Market risk premium · %',value=5.0,step=0.1)
-            proxy=st.text_input('Risk-free proxy','3-year US Treasury')
-            st.caption('Use a currency-consistent risk-free proxy or explicitly model FX. Market data is not live until your data adapter is connected.')
-        tickers=st.text_input('Reviewed asset tickers · comma separated','',help='AI proposes tickers in chat; review and paste them here before market-data validation.')
-    with tabs[3]:
-        st.subheader('04 / Portfolio studio')
+        a.number_input('Risk-free rate · %',value=3.0,key='rf');b.number_input('Expected inflation · %',value=2.0,key='inflation')
+        st.caption('Short-selling permission is set in Client & AI. Borrowing is disabled for every portfolio.')
         a,b,c=st.columns(3)
-        short=a.toggle('Allow short selling',True)
-        gross=b.slider('Gross exposure cap · %',100,300,150,10)
-        max_weight=c.slider('Maximum asset weight · %',5,100,30,5)
-        mapping=st.selectbox('Age-model risky proportion used as',['To be specified','Fixed weight','Upper bound','Reference only'])
-        st.caption('Allocation and funding results remain blank until your financial models are connected.')
-    with tabs[4]:
-        st.subheader('05 / Risk & macro scenarios')
-        a,b,c=st.columns(3)
-        confidence=a.selectbox('VaR / ES confidence',[0.95,0.975,0.99],format_func=lambda v:f'{v:.1%}')
-        days=b.number_input('Risk horizon · trading days',1,252,21)
-        method=c.selectbox('Risk method',['Historical','Parametric','Monte Carlo'])
-        macro_file=st.file_uploader('Import macro model scenario · JSON',type='json',key='macro_file')
-        macro={}
-        if macro_file:
-            try:
-                macro=json.load(macro_file)
-                if not isinstance(macro,dict):raise ValueError('Scenario must be a JSON object.')
-                st.json(macro)
-            except (ValueError,TypeError) as exc:st.error(str(exc));macro={}
-        a,b,c=st.columns(3)
-        dr=a.number_input('Interest-rate shock · basis points',value=75.0)
-        dpi=b.number_input('Inflation shock · percentage points',value=1.0)
-        dy=c.number_input('Output shock · %',value=-1.0)
-        st.caption('Macro-to-asset transmission is a separate adapter. These inputs do not automatically imply asset return changes.')
-    with tabs[5]:
-        st.subheader('06 / Monitoring & rebalancing policy')
-        a,b,c=st.columns(3)
-        review=a.selectbox('Review frequency',['Monthly','Quarterly','Semiannual','Annual'])
-        frequency=b.selectbox('Scheduled rebalancing',['Monthly','Quarterly','Semiannual','Annual','Trigger only'],index=1)
-        policy_type=c.selectbox('Policy type',['Hybrid','Scheduled','Trigger-based'])
-        a,b=st.columns(2)
-        drift=a.slider('Weight drift trigger · percentage points',1,20,5)
-        shock_review=b.toggle('Review after a macro shock',True)
-        st.caption('A review can conclude HOLD. Policy controls are simulation inputs; no background scheduler or brokerage execution is enabled.')
-    with tabs[6]:
-        st.subheader('07 / Benchmark comparison')
-        benchmarks=st.multiselect('Benchmarks',['S&P 500','Markowitz'],default=['S&P 500','Markowitz'])
-        st.caption('Use the same data period, currency, cash-flow convention and comparable tax assumptions. No guaranteed outperformance.')
-
-# Create one snapshot after all input controls have been evaluated.
-def rows(df):
-    return json.loads(df.to_json(orient='records'))
-workspace={'schema_version':'1.0','client':{'name':name,'age':age,'children':kids,'wealth':wealth,'annual_gross_income':income,'horizon_years':horizon,'retirement_age':retire,'risk_aversion':gamma,'esg_strength':esg,'base_currency':currency,'inheritance_target':inheritance},'accounts':{'has_tfsa':tfsa,'tfsa_balance_cad':balance if tfsa else 0,'tfsa_room_cad':room if tfsa else 0,'taxable_balance':taxable,'effective_capital_gains_tax':tax/100,'holdings':rows(holdings)},'flows':rows(flows),'market':{'risk_free_rate':rf/100,'inflation':inflation/100,'market_risk_premium':mrp/100,'risk_free_proxy':proxy,'reviewed_tickers':[x.strip().upper() for x in tickers.split(',') if x.strip()]},'constraints':{'allow_short':short,'gross_exposure_cap':gross/100,'max_asset_weight':max_weight/100,'age_weight_rule':mapping},'policy':{'review_frequency':review,'rebalance_frequency':frequency,'type':policy_type,'drift_pp':drift,'shock_review':shock_review},'risk':{'confidence':confidence,'horizon_trading_days':days,'method':method},'macro':macro or {'rate_delta_bps':dr,'inflation_delta_pp':dpi,'output_delta_pct':dy},'reporting_basis':basis,'benchmarks':benchmarks,'preferences':st.session_state.preferences,'results':dict(st.session_state.results)}
-# Invalidate displayed calculations when their input snapshot changes.
-input_snapshot = {k:v for k,v in workspace.items() if k != 'results'}
-fingerprint = hashlib.sha256(json.dumps(input_snapshot,sort_keys=True,allow_nan=False).encode()).hexdigest()
-if st.session_state.get('input_fingerprint') not in (None, fingerprint):
-    st.session_state.results = {}
-    workspace['results'] = {}
-    st.session_state.messages = []
-st.session_state.input_fingerprint = fingerprint
-with left:
-    with tabs[1]:
-        a,b=st.columns(2)
-        if a.button('Build cash-flow schedule'):record('cashflows',workspace)
-        if b.button('Find required return'):record('required_return',workspace)
-        show_result('cashflows');show_result('required_return')
-    with tabs[2]:
-        a,b=st.columns(2)
-        if a.button('Run market data model'):record('market_data',workspace)
-        if b.button('Run beta & return model'):record('return_risk',workspace)
-        show_result('market_data');show_result('return_risk')
-    with tabs[3]:
-        a,b=st.columns(2)
-        if a.button('Run client-profile model'):record('client_profile',workspace)
-        if b.button('Optimize portfolio',type='primary'):record('optimization',workspace)
-        result=st.session_state.results.get('optimization',{})
-        a,b,c=st.columns(3)
-        a.metric('Required return',st.session_state.results.get('required_return',{}).get('display_value','—'))
-        b.metric('Expected after-tax return',result.get('after_tax_return_display','—'))
-        c.metric('Portfolio volatility',result.get('volatility_display','—'))
-        if result.get('status')=='ok':
-            try:
-                weights=portfolio_table(result)
-                if not weights.empty:
-                    if (weights.weight<0).any():fig=px.bar(weights,x='ticker',y='weight',title='Long / short allocation')
-                    else:fig=px.pie(weights,names='ticker',values='weight',hole=0.65,title='Portfolio allocation')
-                    fig.update_layout(colorway=['#18324d','#7897b5','#bc784d','#cbd0d6'])
-                    st.plotly_chart(fig,width='stretch');st.dataframe(weights,width='stretch')
-            except ValueError as exc:st.error(str(exc))
-        else:st.info('Portfolio charts will display connected model output. No illustrative weights are used.')
-        if st.button('Evaluate taxes'):record('tax',workspace)
-        show_result('optimization');show_result('tax')
-    with tabs[4]:
-        a,b=st.columns(2)
-        if a.button('Calculate VaR & ES'):record('risk_metrics',workspace)
-        if b.button('Simulate macro shock'):record('macro_shocks',workspace)
-        show_result('risk_metrics');show_result('macro_shocks')
-    with tabs[5]:
-        if st.button('Evaluate hold vs rebalance',type='primary'):record('rebalancing',workspace)
-        show_result('rebalancing')
-    with tabs[6]:
-        if st.button('Run benchmark comparison'):record('benchmark',workspace)
-        show_result('benchmark')
-        if st.session_state.logs:st.dataframe([{'time':x['time'],'module':x['module'],'status':x['result']['status']} for x in st.session_state.logs],width='stretch')
-    st.divider()
+        if a.button('Download market data'):run('market_data')
+        if b.button('Estimate returns & beta'):run('return_risk')
+        if c.button('Optimize portfolio',type='primary'):run('optimization')
+        result('market_data');result('return_risk');result('optimization')
+    invalidate()
+    r=st.session_state.results.get('optimization',{})
+    demo=st.session_state.demo
+    if demo:
+        st.warning('Illustrative preview · these figures are not calculated from this client profile.')
+        r={'status':'ok','expected_return_display':'7.2%','beta_display':'0.85','sharpe_display':'0.62','weights':[{'ticker':t,'asset_class':c,'weight':w,'forecast_return':f,'capm_return':q,'beta':beta} for t,c,w,f,q,beta in [('AAPL','Equity',.20,.09,.08,1.2),('MSFT','Equity',.25,.10,.09,1.1),('JNJ','Equity',.15,.06,.055,.6),('IEF','Bond',.20,.04,None,None),('LQD','Bond',.15,.05,None,None),('CAD cash','Cash',.05,.02,None,0)]]}
+    a,b,c,d=st.columns(4)
+    a.metric('Expected return',r.get('expected_return_display','—'));b.metric('Required return',st.session_state.results.get('required_return',{}).get('display_value','—'));c.metric('Portfolio beta',r.get('beta_display','—'));d.metric('Sharpe ratio',r.get('sharpe_display','—'))
+    overview,details=st.tabs(['Overview','Detailed Holdings'])
+    if r.get('status')=='ok':
+        try:df=portfolio_table(r)
+        except ValueError as e:st.error(str(e));df=pd.DataFrame()
+        if not df.empty:
+            if 'asset_class' not in df:df['asset_class']='Unclassified'
+            with overview:
+                a,b=st.columns(2)
+                with a:charts(df.groupby('asset_class',as_index=False).weight.sum().rename(columns={'asset_class':'ticker'}),'Asset allocation')
+                with b:
+                    st.subheader('Currency exposure')
+                    st.caption('Base-currency reporting includes FX. Listing currency alone does not measure economic currency exposure.')
+                    if r.get('currency_exposure'):st.dataframe(r['currency_exposure'],width='stretch')
+                    else:st.info('FX exposure awaits the connected model.')
+                    st.subheader('Benchmark comparison')
+                    st.caption('Compare against S&P 500 total return and an equity–bond benchmark in the same base currency.')
+                    if st.button('Calculate benchmark comparison'):run('benchmark')
+                    result('benchmark')
+            with details:
+                a,b=st.columns(2)
+                with a:charts(df[df.asset_class.str.lower().isin(['equity','stock'])],'Individual equity composition')
+                with b:charts(df[df.asset_class.str.lower().isin(['bond','fixed income'])],'Individual bond composition')
+                view=df.copy();view['position']=view.weight.map(lambda w:'Short' if w<0 else 'Long' if w>0 else 'Flat')
+                view['amount_base_currency']=view.weight*max(0,st.session_state.wealth-st.session_state.reserve)
+                denom=view.groupby('asset_class').weight.transform(lambda w:w.abs().sum())
+                view['within_class_absolute_share']=view.weight.abs()/denom.replace(0,float('nan'))
+                if {'forecast_return','capm_return'}.issubset(view):view['expected_alpha']=view.forecast_return-view.capm_return
+                st.dataframe(view,width='stretch',hide_index=True)
+                st.caption('Weights and amounts refer to the deployable portfolio. Emergency reserves are separate. Within-class shares use absolute exposure; signed weights retain long/short direction. Equity CAPM alpha is not automatically a suitable bond pricing model.')
+                if r.get('rationale'):st.write(r['rationale'])
+    else:st.info('Connect the team’s optimization model to populate charts and holdings. Switch on the illustrative preview to explore the layout.')
+else:
+    st.title('Risk, Shocks & Rebalancing')
+    st.caption('Assess losses, simulate shocks, and review portfolio adjustments.')
     a,b=st.columns(2)
-    # Export full current result state, without keys or source code.
-    workspace['results']=dict(st.session_state.results)
-    a.download_button('Export workspace JSON',json.dumps(workspace,indent=2,allow_nan=False),'atlas_workspace.json','application/json')
-    buffer=io.BytesIO()
-    with ZipFile(buffer,'w') as z:
-        for slot,item in st.session_state.uploads.items():
-            z.writestr(f'{slot}/{os.path.basename(item["filename"])}',item['bytes'])
-        for filename,content in st.session_state.data_files.items():z.writestr('data/'+os.path.basename(filename),content)
-        z.writestr('workspace.json',json.dumps(workspace,indent=2,allow_nan=False))
-    b.download_button('Download staged integration bundle',buffer.getvalue(),'atlas_integration.zip','application/zip')
-    st.caption('Uploads and chat belong to this session. Download a bundle before closing; model source is never sent to the AI automatically.')
-
-with right:
-    with st.container(border=True):
-        st.subheader('✧ AI investment manager')
-        st.caption('Qualitative needs → asset shortlist → registered model calls')
-        if not api_key or not enabled:
-            st.warning('AI not connected. Configure the server API key and ENABLE_AI=true in Secrets.')
-        with st.expander('Client preferences · shared with AI'):
-            preferences=st.text_area('Restrictions, priorities & goals',key='preferences')
-            workspace['preferences']=preferences
-        with st.container(height=510):
-            if not st.session_state.messages:st.caption('Describe the client’s qualitative needs. Once connected, the AI can propose tickers and call your installed Python model adapters.')
-            for msg in st.session_state.messages:
-                with st.chat_message(msg['role']):st.markdown(msg['content'])
-        share=st.checkbox('Send this hypothetical client workspace and model results to OpenAI when I send a message',value=False)
-        prompt=st.chat_input('Discuss preferences or ask to run a model',disabled=not(api_key and enabled and share))
-        if prompt:
-            st.session_state.messages.append({'role':'user','content':prompt})
-            try:
-                with st.spinner('AI is reviewing the workspace…'):
-                    reply,traces=respond(api_key,model,st.session_state.messages,workspace)
-                st.session_state.messages.append({'role':'assistant','content':reply})
-                for trace in traces:
-                    st.session_state.results[trace['module']]=trace['result']
-                    st.session_state.logs.append({'time':datetime.now(timezone.utc).isoformat(),**trace})
-                st.rerun()
-            except Exception:
-                st.error('AI request failed. Check the API key, model access, network and billing in your server configuration. No response was fabricated.')
-        if st.button('Clear chat'):
-            st.session_state.messages=[];st.rerun()
-        st.caption('AI proposes and explains. Your Python models calculate and validate. Academic simulation; no live trading.')
+    with a:
+        st.subheader('Portfolio risk')
+        if st.button('Calculate volatility, VaR & ES'):run('risk_metrics')
+        risk=st.session_state.results.get('risk_metrics',{})
+        x,y,z=st.columns(3)
+        x.metric('Volatility',risk.get('volatility_display','—'));y.metric('VaR',risk.get('var_display','—'));z.metric('ES',risk.get('es_display','—'))
+        st.caption(f"{st.session_state.get('confidence',.95):.1%} confidence · {st.session_state.get('risk_days',21)} trading days")
+        result('risk_metrics')
+        st.subheader('Shock scenario')
+        st.slider('Equity return shock · %',-80.0,50.0,-20.0,key='eq_shock')
+        st.slider('Bond yield change · basis points',-500,500,100,key='yield_shock')
+        st.slider('FX shock · CAD per USD · %',-40.0,40.0,5.0,key='fx_shock')
+        st.caption('Positive FX shock means USD appreciation against CAD. Yield changes require duration / repricing; they are not bond returns. Stress VaR/ES require a stressed distribution model.')
+        if st.button('Simulate shock',type='primary'):run('stress_test')
+        result('stress_test')
+    with b:
+        st.subheader('Rebalancing settings')
+        st.selectbox('Rebalancing frequency',['Monthly','Quarterly','Semiannual','Annual','Trigger only'],index=1,key='frequency')
+        st.toggle('Review rebalancing after shock',value=True,key='after_shock')
+        st.caption('A review may conclude HOLD. Simulation only; no automatic trading or background scheduler.')
+        if st.button('Review rebalance',type='primary'):run('rebalancing')
+        reb=st.session_state.results.get('rebalancing',{})
+        if reb.get('trades'):st.dataframe(reb['trades'],width='stretch')
+        else:st.info('Proposed trades will appear when the rebalancing model is connected.')
+        result('rebalancing')
+        st.subheader('Before / after comparison')
+        stress=st.session_state.results.get('stress_test',{})
+        if stress.get('comparison'):st.dataframe(stress['comparison'],width='stretch')
+        else:st.info('Portfolio value, funding status and risk changes will appear after a connected stress test.')
+invalidate()
+st.divider()
+st.download_button('Export plan & results',json.dumps(snapshot(),indent=2),'universal_plan.json','application/json')
+st.caption('Session workspace · download your plan before closing. Model code is maintained in GitHub.')
