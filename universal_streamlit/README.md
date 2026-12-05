@@ -1,3 +1,8 @@
+# Universal — modular version
+
+See ../CODE_MAP.md for the new file responsibilities and upload instructions.
+The entry point remains universal_streamlit/app.py. AI configuration remains in Streamlit Secrets.
+
 # Universal — Streamlit
 
 Three pages: Client & AI; Portfolio (Overview and Detailed Holdings); Risk & Rebalancing.
