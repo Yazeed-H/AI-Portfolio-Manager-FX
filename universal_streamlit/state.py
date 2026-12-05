@@ -3,7 +3,7 @@ import hashlib
 import json
 import os
 import streamlit as st
-from core.targets import return_targets
+from targets import return_targets
 
 DEFAULTS={'age':35,'risk_aversion':3.0,'wealth':250000.0,'income':90000.0,'horizon':25,'retirement_age':65,'currency':'CAD','reserve':30000.0,'esg':0,'expenses':45000.0,'wage_growth':2.0,'expense_growth':2.0,'inheritance':0.0,'messages':[],'results':{},'proposals':[],'preferences':'','tickers':'','demo':False,'allow_short':False,'custom_return':False,'desired_return_pct':8.0,'risk_days':21,'max_var':10.0,'max_es':15.0,'rf':3.0,'inflation':2.0,'frequency':'Quarterly','after_shock':True,'eq_shock':-20.0,'yield_shock':100,'fx_shock':5.0}
 

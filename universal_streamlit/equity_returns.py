@@ -1,8 +1,8 @@
 """Equity historical-mean forecasts, CAPM beta and expected alpha."""
 import numpy as np
 import pandas as pd
-from .common import TRADING_DAYS,CAPM_BENCHMARK,PORTFOLIO_BENCHMARK
-from .price_returns import _daily_returns
+from common import TRADING_DAYS,CAPM_BENCHMARK,PORTFOLIO_BENCHMARK
+from price_returns import _daily_returns
 
 def forecast_equities(assets, benchmark, rf, spy):
     """Use dated adjusted prices and dated annual risk-free rates in one currency."""

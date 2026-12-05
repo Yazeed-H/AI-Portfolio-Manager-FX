@@ -1,9 +1,9 @@
 import pandas as pd
 import streamlit as st
-from core.validation import portfolio_table
-from ui.state import invalidate
-from ui.actions import run, result
-from ui.charts import charts
+from validation import portfolio_table
+from state import invalidate
+from actions import run, result
+from charts import charts
 
 def render():
     st.title('Portfolio Overview')

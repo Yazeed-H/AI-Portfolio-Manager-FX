@@ -1,5 +1,5 @@
 import streamlit as st
-from ui.actions import run, result
+from actions import run, result
 
 def render():
     st.title('Risk, Shocks & Rebalancing')

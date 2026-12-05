@@ -1,0 +1,1 @@
+Upload every .py file and requirements.txt directly inside GitHub universal_streamlit. No subfolders are required. Same deployment path: universal_streamlit/app.py. Existing core/models folders are not used by this flat version. Keep Secrets unchanged. Financial models remain as in the reviewed version.

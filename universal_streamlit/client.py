@@ -1,9 +1,9 @@
 import json
 import pandas as pd
 import streamlit as st
-from core.ai import respond
-from ui.state import apply_proposal, snapshot, invalidate
-from ui.actions import run, result
+from ai import respond
+from state import apply_proposal, snapshot, invalidate
+from actions import run, result
 
 def render(key, enabled, model):
     st.title('Client Profile & AI')

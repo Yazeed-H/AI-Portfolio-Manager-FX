@@ -19,10 +19,10 @@ def run_model(module, payload):
     if module not in MODULES:
         raise ValueError('Unknown model module')
     try:
-        adapter = importlib.import_module(f'models.{module}')
+        adapter = importlib.import_module(module)
     except ModuleNotFoundError as exc:
-        if exc.name in {'models', f'models.{module}'}:
-            return {'status':'not_connected','message':f'Team model not connected: add models/{module}.py with run(payload).'}
+        if exc.name == module:
+            return {'status':'not_connected','message':f'Team model not connected: add {module}.py with run(payload).'}
         raise
     result = adapter.run(payload)
     if not isinstance(result, dict) or result.get('status') not in {'ok', 'not_connected', 'infeasible', 'error'}:

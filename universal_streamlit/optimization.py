@@ -4,8 +4,8 @@ import math
 
 import numpy as np
 
-from .common import PORTFOLIO_BENCHMARK, TRADING_DAYS, _finite_number
-from .optimization_solver import _solve
+from common import PORTFOLIO_BENCHMARK, TRADING_DAYS, _finite_number
+from optimization_solver import _solve
 
 RETURN_BASIS = "annual_nominal_base_currency"
 TOLERANCE = 1e-7

@@ -1,10 +1,10 @@
 """Combine equity and bond estimates for the optimizer."""
 import json
 import pandas as pd
-from .common import TRADING_DAYS,CAPM_BENCHMARK,PORTFOLIO_BENCHMARK,_finite_number
-from .price_returns import _dated_frame,_daily_returns,_aligned_prices
-from .equity_returns import forecast_equities
-from .bond_returns import _bond_ytm
+from common import TRADING_DAYS,CAPM_BENCHMARK,PORTFOLIO_BENCHMARK,_finite_number
+from price_returns import _dated_frame,_daily_returns,_aligned_prices
+from equity_returns import forecast_equities
+from bond_returns import _bond_ytm
 
 def run(payload: dict) -> dict:
     """Estimate equity and bond returns and a covariance matrix for the optimizer."""
