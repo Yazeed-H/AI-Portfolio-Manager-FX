@@ -1,9 +1,9 @@
 """Universal entry point: layout and navigation only."""
 import json
 import streamlit as st
-from ui.styles import apply_styles
-from ui.state import initialize_state, secret, snapshot, invalidate
-from ui import client, portfolio, risk
+from styles import apply_styles
+from state import initialize_state, secret, snapshot, invalidate
+import client, portfolio, risk
 
 st.set_page_config(page_title="Universal | Portfolio Manager",page_icon="🌐",layout="wide")
 initialize_state()
