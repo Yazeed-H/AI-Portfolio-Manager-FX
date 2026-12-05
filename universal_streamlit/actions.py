@@ -1,7 +1,7 @@
 """Buttons call model adapters and display their status."""
 import streamlit as st
 from core.engine import run_model
-from .state import invalidate, snapshot
+from state import invalidate, snapshot
 
 def run(module):
     invalidate()
