@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 TRADING_DAYS = 252
+AR1_METHOD = "AR(1), sum of 252 conditional daily returns"
 CAPM_BENCHMARK = "^GSPC"
 PORTFOLIO_BENCHMARK = "SPY"
 
@@ -42,6 +43,28 @@ def _aligned_prices(prices, tickers):
     if len(panel) < 4 or not np.isfinite(panel.to_numpy()).all() or (panel <= 0).any().any():
         raise ValueError("Supply at least four common dates with finite positive adjusted prices.")
     return panel
+
+
+def _annual_ar1(returns):
+    """Fit an intercept and lag, then sum 252 daily conditional forecasts."""
+    values = np.asarray(returns, dtype=float)
+    lag, response = values[:-1], values[1:]
+    if len(values) < 3 or not np.isfinite(values).all():
+        raise ValueError("AR(1) needs at least three finite daily returns.")
+    if np.ptp(lag) == 0:
+        intercept, persistence = float(response.mean()), 0.0
+    else:
+        design = np.column_stack((np.ones(len(lag)), lag))
+        intercept, persistence = map(float, np.linalg.lstsq(design, response, rcond=None)[0])
+
+    next_return = float(values[-1])
+    forecasts = []
+    for _ in range(TRADING_DAYS):
+        next_return = intercept + persistence * next_return
+        if not math.isfinite(next_return):
+            raise ValueError("AR(1) forecast is not finite.")
+        forecasts.append(next_return)
+    return math.fsum(forecasts)
 
 
 def forecast_equities(assets, benchmark, rf, spy):
@@ -85,7 +108,7 @@ def forecast_equities(assets, benchmark, rf, spy):
 
     annual_rf = float(rf.iloc[-1])
     annual_market = float(TRADING_DAYS * market_returns.mean())
-    forecasts = asset_returns.mean() * TRADING_DAYS
+    forecasts = asset_returns.apply(_annual_ar1)
     betas = {
         ticker: (joined[ticker] - joined["rf"]).cov(excess_market) / market_variance
         for ticker in assets.columns
@@ -106,12 +129,13 @@ def forecast_equities(assets, benchmark, rf, spy):
     return {
         "status": "ok",
         "return_basis": "annual_nominal_base_currency",
-        "forecast_method": "Historical daily mean annualized by 252",
+        "forecast_method": AR1_METHOD,
         "as_of_date": cutoff.date().isoformat(),
         "capm_benchmark_ticker": CAPM_BENCHMARK,
         "capm_market_expected_return": annual_market,
         "benchmark_ticker": PORTFOLIO_BENCHMARK,
-        "benchmark_expected_return": float(TRADING_DAYS * spy_returns.mean()),
+        "benchmark_expected_return": _annual_ar1(spy_returns),
+        "benchmark_forecast_method": AR1_METHOD,
         "estimates": estimates,
         "annual_covariance": {
             "tickers": assets.columns.tolist(),
@@ -159,11 +183,12 @@ def run(payload: dict) -> dict:
                 prices[equities], prices[CAPM_BENCHMARK], rates, prices[PORTFOLIO_BENCHMARK]
             )
         else:
-            spy_return = _daily_returns(prices[PORTFOLIO_BENCHMARK]).mean() * TRADING_DAYS
+            spy_return = _annual_ar1(_daily_returns(prices[PORTFOLIO_BENCHMARK]))
             result = {
                 "status": "ok",
                 "return_basis": "annual_nominal_base_currency",
                 "as_of_date": prices.index[-1].date().isoformat(),
+                "benchmark_forecast_method": AR1_METHOD,
                 "benchmark_ticker": PORTFOLIO_BENCHMARK,
                 "benchmark_expected_return": float(spy_return),
                 "estimates": [],
@@ -188,7 +213,7 @@ def run(payload: dict) -> dict:
                 "values": covariance.to_numpy().tolist(),
             }
             result["forecast_method"] = (
-                "Equity historical daily mean annualized by 252; bond YTM with unchanged yields and FX"
+                f"Equity {AR1_METHOD}; bond YTM with unchanged yields and FX"
                 if equities else "Bond YTM with unchanged yields and FX"
             )
 

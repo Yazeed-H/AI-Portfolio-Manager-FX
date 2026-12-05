@@ -12,12 +12,22 @@ RETURN_BASIS = "annual_nominal_base_currency"
 TOLERANCE = 1e-7
 
 
-def _solve(means, covariance, cash_rate, aversion, target, risk, allow_short):
+def _age_factor(age):
+    if age < 40:
+        return 1.0
+    if age < 60:
+        return 0.85
+    return 0.70
+
+
+def _solve(means, covariance, cash_rate, aversion, target, risk, allow_short, alphas):
     size = len(means)
     identity = np.eye(size)
     # One unit of additional cash collateral per unit short, plus segregated proceeds.
     exposure = np.concatenate((identity, -identity), axis=1) if allow_short else identity
     premiums = (means - cash_rate) @ exposure
+    # Penalize equity exposure that runs against CAPM alpha in either direction.
+    alpha_penalties = np.maximum(-(alphas @ exposure), 0.0)
     dimension = len(premiums)
     horizon, var_limit, es_limit, confidence = risk
     normal = NormalDist()
@@ -40,11 +50,11 @@ def _solve(means, covariance, cash_rate, aversion, target, risk, allow_short):
 
     def utility_cost(x):
         variance, _ = statistics(x)
-        return aversion * variance / 2 - annual_return(x)
+        return aversion * variance / 2 - annual_return(x) + alpha_penalties @ x
 
     def utility_gradient(x):
         _, gradient = statistics(x)
-        return aversion * gradient - premiums
+        return aversion * gradient - premiums + alpha_penalties
 
     def margins(x):
         return np.r_[1 - x.sum(), annual_return(x) - target, risk_limits - loss(x)]
@@ -97,6 +107,7 @@ def _solve(means, covariance, cash_rate, aversion, target, risk, allow_short):
         "status": "ok", "weights": weights, "expected_return": float(annual_return(optimum.x)),
         "volatility": volatility, "var": float(var), "es": float(es),
         "utility": float(-utility_cost(optimum.x)),
+        "alpha_penalty": float(alpha_penalties @ optimum.x),
     }
 
 
@@ -130,6 +141,7 @@ def run(payload: dict) -> dict:
         target = max(targets)
         cash_rate = _finite_number(payload["market"]["risk_free_rate"], "Cash return")
         aversion = _finite_number(client["risk_aversion"], "Risk aversion")
+        age_factor = _age_factor(_finite_number(client["age"], "Age"))
         risk_inputs = payload["risk"]
         horizon = _finite_number(risk_inputs["horizon_trading_days"], "Risk horizon")
         confidence = _finite_number(risk_inputs["confidence"], "Risk confidence")
@@ -157,12 +169,20 @@ def run(payload: dict) -> dict:
         if any(estimates[t]["asset_class"] not in {"Equity", "Bond"} for t in tickers):
             raise ValueError("Use Equity and Bond estimates; the optimizer adds cash.")
 
+        alphas = np.array([
+            _finite_number(row["expected_alpha"], f"{row['ticker']} expected alpha")
+            if row["asset_class"] == "Equity" and row.get("expected_alpha") is not None else 0.0
+            for row in (estimates[ticker] for ticker in tickers)
+        ])
+
         result = _solve(
-            means, covariance, cash_rate, aversion, target,
+            means, covariance, cash_rate, aversion / age_factor, target,
             (horizon / TRADING_DAYS, var_limit, es_limit, confidence),
-            constraints.get("allow_short", False),
+            constraints.get("allow_short", False), alphas,
         )
         result["minimum_expected_return"] = target
+        result["age_factor"] = age_factor
+        result["effective_risk_aversion"] = aversion / age_factor
         if result["status"] != "ok":
             return result
 
@@ -189,7 +209,8 @@ def run(payload: dict) -> dict:
             "short_proceeds_weight": short_notional,
             "short_collateral_weight": short_notional,
             "rationale": (
-                "Maximizes lecture mean–variance utility under the return floor, funding rules, and normal "
+                f"Uses age-adjusted risk aversion ({age_factor:.0%} allocation factor) and penalizes equity "
+                "positions that oppose expected alpha. Enforces the return floor, funding rules, and normal "
                 "VaR and ES limits. Shorts require 100% additional cash collateral. Cash earns the modeled "
                 "risk-free rate, including restricted balances. Short-borrow and trading fees are excluded."
             ),
