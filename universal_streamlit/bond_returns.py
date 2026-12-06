@@ -1,5 +1,5 @@
 """Bond yield input assumptions; not a full bond-pricing model."""
-from .common import _finite_number
+from common import _finite_number
 
 def _bond_ytm(market_data, ticker):
     value = market_data.get("bond_ytm", {}).get(ticker)

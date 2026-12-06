@@ -24,7 +24,11 @@ def run_model(module, payload):
         if exc.name == module:
             return {'status':'not_connected','message':f'Team model not connected: add {module}.py with run(payload).'}
         raise
-    result = adapter.run(payload)
+    runner = getattr(adapter, 'run', None)
+    if not callable(runner):
+        return {'status': 'not_connected', 'module': module,
+                'message': 'Your team model has not been connected yet.'}
+    result = runner(payload)
     if not isinstance(result, dict) or result.get('status') not in {'ok', 'not_connected', 'infeasible', 'error'}:
         raise ValueError('Model must return a dict with status ok/not_connected/infeasible/error.')
     json.dumps(result, allow_nan=False)

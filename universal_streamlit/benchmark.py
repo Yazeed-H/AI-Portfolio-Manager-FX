@@ -3,7 +3,7 @@
 import json
 import math
 
-from .common import PORTFOLIO_BENCHMARK, _finite_number
+from common import PORTFOLIO_BENCHMARK, _finite_number
 
 
 def _weighted_return(payload, forecasts, optimization):
