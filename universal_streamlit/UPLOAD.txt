@@ -1,2 +1,0 @@
-Upload all .py files and requirements.txt into the existing universal_streamlit folder. Keep the entry path universal_streamlit/app.py and existing Secrets.
-Unimplemented model files contain only # nothing. The engine safely reports not_connected until a run(payload) function is added.
