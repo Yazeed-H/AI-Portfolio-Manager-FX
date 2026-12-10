@@ -207,42 +207,63 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
       .filter((d) => allDateSets.every((m) => m.has(d)))
       .sort();
 
-    // FX conversion if currency !== baseCurrency
+    // FX conversion if currency !== baseCurrency, plus always track USDCAD=X for international finance analytics
     const distinctCurrencies = Array.from(new Set(Object.values(currencies)));
     const fxMaps = new Map<string, Map<string, number>>();
-    await Promise.all(
-      distinctCurrencies
+    let usdcadSeries: Map<string, number> | null = null;
+
+    await Promise.all([
+      ...distinctCurrencies
         .filter((c) => c !== baseCurrency)
         .map(async (c) => {
           const fxSym = `${c}${baseCurrency}=X`;
           const fxSeries = await fetchYahooChart(fxSym, start, end);
           fxMaps.set(c, fxSeries.dates);
-        })
-    );
+          if (fxSym === 'USDCAD=X') usdcadSeries = fxSeries.dates;
+        }),
+      ...(distinctCurrencies.some((c) => c === 'USD') && baseCurrency !== 'CAD'
+        ? []
+        : []),
+    ]);
+
+    if (!usdcadSeries) {
+      try {
+        const fxSeries = await fetchYahooChart('USDCAD=X', start, end);
+        usdcadSeries = fxSeries.dates;
+      } catch {
+        usdcadSeries = null;
+      }
+    }
+
+    const forwardFillLookup = (map: Map<string, number>, date: string): number | undefined => {
+      const direct = map.get(date);
+      if (direct !== undefined) return direct;
+      let latest = '';
+      for (const d of map.keys()) {
+        if (d <= date && d > latest) latest = d;
+      }
+      return latest ? map.get(latest) : undefined;
+    };
 
     const adjustedClose: Array<Record<string, any>> = [];
+    const localAdjustedClose: Array<Record<string, any>> = [];
+    const fxSeriesRows: Array<{ date: string; usdcad: number }> = [];
+
     for (const date of commonDates) {
       const row: Record<string, any> = { date };
+      const localRow: Record<string, any> = { date };
       let valid = true;
       for (const sym of symbols) {
-        let price = seriesMap.get(sym)!.dates.get(date)!;
+        const localPrice = seriesMap.get(sym)!.dates.get(date)!;
+        localRow[sym] = localPrice;
+        let price = localPrice;
         const c = currencies[sym];
         if (c !== baseCurrency) {
           const fxDates = fxMaps.get(c)!;
-          let fxRate = fxDates.get(date);
+          const fxRate = forwardFillLookup(fxDates, date);
           if (fxRate === undefined) {
-            // Forward-fill FX rate without lookahead
-            let latestFxDate = '';
-            for (const d of fxDates.keys()) {
-              if (d <= date && d > latestFxDate) {
-                latestFxDate = d;
-              }
-            }
-            if (!latestFxDate) {
-              valid = false;
-              break;
-            }
-            fxRate = fxDates.get(latestFxDate)!;
+            valid = false;
+            break;
           }
           price = price * fxRate;
         }
@@ -252,7 +273,16 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
         }
         row[sym] = price;
       }
-      if (valid) adjustedClose.push(row);
+      if (valid) {
+        adjustedClose.push(row);
+        localAdjustedClose.push(localRow);
+        if (usdcadSeries) {
+          const fx = forwardFillLookup(usdcadSeries, date);
+          if (typeof fx === 'number' && Number.isFinite(fx) && fx > 0) {
+            fxSeriesRows.push({ date, usdcad: fx });
+          }
+        }
+      }
     }
 
     if (adjustedClose.length < 4) {
@@ -307,10 +337,14 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
       risk_free_observation_currency: 'USD',
       risk_free_proxy_assumption: proxyNote,
       asset_classes: classes,
+      asset_currencies: currencies,
+      usdcad_spot: fxSeriesRows.length > 0 ? fxSeriesRows[fxSeriesRows.length - 1].usdcad : null,
       bond_assumed_maturities: market.bond_assumed_maturities ?? {},
       bond_ytm: Object.fromEntries(Object.entries(bondObservations).map(([t, v]) => [t, v.ytm])),
       bond_ytm_sources: bondObservations,
       adjusted_close: adjustedClose,
+      local_adjusted_close: localAdjustedClose,
+      fx_series: fxSeriesRows,
       risk_free_rates: riskFreeRates,
       as_of_date: lastPriceDate,
       observations: adjustedClose.length,

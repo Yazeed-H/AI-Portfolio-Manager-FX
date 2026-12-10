@@ -25,6 +25,24 @@ const DEMO_RESULT: ModelResult = {
     { ticker: 'LQD', asset_class: 'Bond', weight: 0.15, forecast_return: 0.05, capm_return: null, beta: null },
     { ticker: 'CAD cash', asset_class: 'Cash', weight: 0.05, forecast_return: 0.02, capm_return: null, beta: 0 },
   ],
+  currency_exposure: [
+    {
+      currency: 'USD',
+      assets: 5,
+      portfolio_weight: 0.95,
+      net_unhedged_fx_weight: 0.95,
+      amount_base_currency: 95000,
+      status: 'Unhedged foreign currency',
+    },
+    {
+      currency: 'CAD',
+      assets: 1,
+      portfolio_weight: 0.05,
+      net_unhedged_fx_weight: 0,
+      amount_base_currency: 5000,
+      status: 'Domestic base currency',
+    },
+  ],
 };
 
 export const PortfolioPage: React.FC<PortfolioPageProps> = ({
@@ -337,13 +355,32 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                   Base-currency reporting includes FX. Listing currency alone does not measure
                   economic currency exposure.
                 </p>
-                {r.currency_exposure ? (
-                  <div className="mt-2">
-                    <DataTable rows={r.currency_exposure} />
+                {Array.isArray(r.currency_exposure) && r.currency_exposure.length > 0 ? (
+                  <div className="mt-2 space-y-1.5">
+                    <DataTable
+                      rows={r.currency_exposure}
+                      formatCell={(c, v) => {
+                        if (v === null || v === undefined) return '—';
+                        if (
+                          typeof v === 'number' &&
+                          ['portfolio_weight', 'net_unhedged_fx_weight'].includes(c)
+                        ) {
+                          return `${(v * 100).toFixed(1)}%`;
+                        }
+                        if (c === 'amount_base_currency' && typeof v === 'number') {
+                          return v.toLocaleString(undefined, { maximumFractionDigits: 0 });
+                        }
+                        return String(v);
+                      }}
+                    />
+                    <p className="text-[11px] text-[#607492]">
+                      Active forward FX hedge ratio: {state.hedge_ratio.toFixed(0)}%. Configure in
+                      International Finance.
+                    </p>
                   </div>
                 ) : (
                   <div className="mt-2 rounded-[9px] border border-[#cde0ff] bg-[#edf4ff] px-3.5 py-2.5 text-xs text-[#102447]">
-                    FX exposure awaits the connected model.
+                    Run portfolio optimization to calculate live currency and forward-hedge exposure.
                   </div>
                 )}
               </div>

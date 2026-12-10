@@ -10,7 +10,8 @@ export type ModelName =
   | 'risk_metrics'
   | 'stress_test'
   | 'rebalancing'
-  | 'benchmark';
+  | 'benchmark'
+  | 'international_finance';
 
 export interface GoalItem {
   purpose: string;
@@ -55,6 +56,10 @@ export interface ClientState {
   eq_shock: number;
   yield_shock: number;
   fx_shock: number;
+  hedge_ratio: number;
+  cad_rf_pct: number;
+  usd_rf_pct: number;
+  uip_beta: number;
   goals: GoalItem[];
   asset_settings: Record<string, AssetSetting>;
 }
@@ -144,6 +149,12 @@ export interface WorkspacePayload {
     equity_return: number;
     yield_delta_bps: number;
     fx_return: number;
+  };
+  international?: {
+    hedge_ratio: number;
+    cad_rf: number;
+    usd_rf: number;
+    uip_beta: number;
   };
   goals: GoalItem[];
   results: Record<string, ModelResult>;

@@ -106,14 +106,18 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
     if (equityShock < -1 || wealth <= 0) {
       throw new Error('Equity shock must be at least -100%; wealth must be positive.');
     }
-    if (fxShock !== 0) {
-      throw new Error('FX stress is not connected yet. Set the FX shock to zero.');
+    if (fxShock < -0.99) {
+      throw new Error('FX shock must be above -99%.');
     }
     if (optimization.currency !== currency) {
       throw new Error('Recalculate the portfolio in the current currency.');
     }
 
     const marketData = payload.results?.market_data ?? {};
+    const assetCurrencies: Record<string, string> = marketData.asset_currencies ?? {};
+    const hedgeRatio = Math.min(1, Math.max(0, Number(payload.international?.hedge_ratio ?? 0)));
+    const effectiveFxShock = (1 - hedgeRatio) * fxShock;
+
     const holdings: Array<Record<string, any>> = [];
     const cache = new Map<string, { duration?: number; maturity?: number }>();
     const seen = new Set<string>();
@@ -129,10 +133,10 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
       let duration: number | null = null;
       let source: string | null = null;
       let url: string | null = null;
-      let shock = 0;
+      let localShock = 0;
 
       if (assetClass === 'Equity') {
-        shock = equityShock;
+        localShock = equityShock;
       } else if (assetClass === 'Bond') {
         if (weight < 0) {
           throw new Error('Bond ETFs must be long-only.');
@@ -142,8 +146,8 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
           duration = dInfo.duration;
           source = dInfo.source;
           url = dInfo.url;
-          shock = (-duration * yieldBps) / 10_000;
-          if (shock < -1) {
+          localShock = (-duration * yieldBps) / 10_000;
+          if (localShock < -1) {
             throw new Error(
               'Duration approximation gives a negative bond price; use a smaller shock.'
             );
@@ -153,16 +157,25 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
         if (weight < 0) {
           throw new Error('Negative cash is not allowed.');
         }
-        shock = 0;
+        localShock = 0;
       } else {
         throw new Error(`Unsupported asset class: ${assetClass}`);
       }
+
+      const assetCurrency = assetClass === 'Cash' ? currency : assetCurrencies[ticker] ?? 'USD';
+      const isForeign = assetCurrency !== currency && assetClass !== 'Cash';
+      const appliedFx = isForeign ? effectiveFxShock : 0;
+      // Exact multiplicative decomposition: (1 + R_Base) = (1 + R_Local)(1 + (1-h)*R_FX)
+      const shock = isForeign ? (1 + localShock) * (1 + appliedFx) - 1 : localShock;
 
       const before = weight * wealth;
       holdings.push({
         ticker,
         asset_class: assetClass,
+        asset_currency: assetCurrency,
         weight_before: weight,
+        local_shock_return: localShock,
+        fx_shock_return: appliedFx,
         shock_return: shock,
         duration,
         duration_source: source,

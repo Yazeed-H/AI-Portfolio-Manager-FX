@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, ExternalLink, Menu, X } from 'lucide-react';
 import { ClientPage } from './components/ClientPage';
+import { InternationalFinancePage } from './components/InternationalFinancePage';
 import { PortfolioPage } from './components/PortfolioPage';
 import { RiskPage } from './components/RiskPage';
 import {
@@ -18,7 +19,11 @@ import type {
   ModelResult,
 } from './models/types';
 
-type WorkspacePage = 'Client & AI' | 'Portfolio' | 'Risk & Rebalancing';
+type WorkspacePage =
+  | 'Client & AI'
+  | 'Portfolio'
+  | 'Risk & Rebalancing'
+  | 'International Finance';
 
 export default function App() {
   const [page, setPage] = useState<WorkspacePage>('Client & AI');
@@ -26,11 +31,11 @@ export default function App() {
   const [results, setResults] = useState<Record<string, ModelResult>>({});
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [proposals, setProposals] = useState<AssumptionProposal[]>([]);
-  const [sessionOpenAiKey, setSessionOpenAiKey] = useState('');
+  const [sessionGeminiKey, setSessionGeminiKey] = useState('');
   const [serverConfig, setServerConfig] = useState({
     serverKeyConfigured: false,
     enabled: true,
-    model: 'gpt-4.1',
+    model: 'gemini-4-hydrogen',
   });
   const [connectOpen, setConnectOpen] = useState(true);
   const [runningModule, setRunningModule] = useState<string | null>(null);
@@ -48,7 +53,7 @@ export default function App() {
         setServerConfig({
           serverKeyConfigured: Boolean(cfg.serverKeyConfigured),
           enabled: cfg.enabled !== false,
-          model: cfg.model || 'gpt-4.1',
+          model: cfg.model || 'gemini-4-hydrogen',
         });
         if (cfg.serverKeyConfigured) {
           setConnectOpen(false);
@@ -85,7 +90,7 @@ export default function App() {
     }
   }, []);
 
-  const aiConfigured = Boolean(sessionOpenAiKey.trim() || serverConfig.serverKeyConfigured);
+  const aiConfigured = Boolean(sessionGeminiKey.trim() || serverConfig.serverKeyConfigured);
   const aiEnabled = serverConfig.enabled;
 
   const runModelAction = async (moduleName: ModelName) => {
@@ -147,7 +152,7 @@ export default function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          apiKey: sessionOpenAiKey.trim() || undefined,
+          apiKey: sessionGeminiKey.trim() || undefined,
           messages: nextMessages,
           workspace: payload,
         }),
@@ -171,8 +176,11 @@ export default function App() {
         setResults(nextResults);
         if (nextProposals) setProposals(nextProposals);
       }
-    } catch {
-      setChatError('AI request failed. Check server configuration, model access and API billing.');
+    } catch (err: any) {
+      setChatError(
+        err?.message ||
+          'AI request failed. Check server configuration, model access and API billing.'
+      );
     } finally {
       setChatBusy(false);
     }
@@ -202,7 +210,14 @@ export default function App() {
         <hr className="border-[#385078]" />
 
         <nav className="space-y-1.5" aria-label="Workspace">
-          {(['Client & AI', 'Portfolio', 'Risk & Rebalancing'] as WorkspacePage[]).map((item) => {
+          {(
+            [
+              'Client & AI',
+              'Portfolio',
+              'Risk & Rebalancing',
+              'International Finance',
+            ] as WorkspacePage[]
+          ).map((item) => {
             const active = page === item;
             return (
               <button
@@ -249,25 +264,30 @@ export default function App() {
           </button>
           {connectOpen && (
             <div className="space-y-2 border-t border-[#385078] p-3 text-xs">
-              <label className="block font-semibold text-[#f5f8ff]">OpenAI API key</label>
+              <label className="block font-semibold text-[#f5f8ff]">Gemini API key</label>
               <input
                 type="password"
-                value={sessionOpenAiKey}
-                onChange={(e) => setSessionOpenAiKey(e.target.value)}
-                placeholder="sk-..."
+                value={sessionGeminiKey}
+                onChange={(e) => setSessionGeminiKey(e.target.value)}
+                placeholder="AIza..."
                 autoComplete="off"
                 className="h-8 w-full rounded-[7px] border border-[#d1dcef] bg-white px-2 text-xs text-[#193454]"
               />
+              {serverConfig.serverKeyConfigured && (
+                <p className="text-[11px] leading-relaxed text-[#9fc2ff]">
+                  Server Gemini key configured (optional session override above).
+                </p>
+              )}
               <p className="text-[11px] leading-relaxed text-[#c5d4ed]">
-                Use your own OpenAI API key. API usage is billed separately from ChatGPT.
+                Use your Google AI Studio Gemini API key or server environment key.
               </p>
               <a
-                href="https://platform.openai.com/api-keys"
+                href="https://aistudio.google.com/apikey"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-[7px] border border-[#5b77a6] bg-white/10 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-white/20"
               >
-                <span>Get an OpenAI API key</span>
+                <span>Get a Gemini API key</span>
                 <ExternalLink className="h-3 w-3" />
               </a>
             </div>
@@ -275,7 +295,11 @@ export default function App() {
         </div>
 
         <div className="space-y-1 text-xs text-[#c5d4ed]">
-          <p>{aiConfigured && aiEnabled ? 'AI key configured' : 'AI not connected · add a key above'}</p>
+          <p>
+            {aiConfigured && aiEnabled
+              ? `Gemini connected · ${serverConfig.model}`
+              : 'Gemini not connected · add a key above'}
+          </p>
           <p>Master code: PROJECT.ipynb</p>
           <p>Research simulation · no live trading</p>
         </div>
@@ -368,6 +392,16 @@ export default function App() {
 
           {page === 'Risk & Rebalancing' && (
             <RiskPage
+              state={state}
+              updateState={applyStateUpdate}
+              results={results}
+              runModelAction={runModelAction}
+              runningModule={runningModule}
+            />
+          )}
+
+          {page === 'International Finance' && (
+            <InternationalFinancePage
               state={state}
               updateState={applyStateUpdate}
               results={results}

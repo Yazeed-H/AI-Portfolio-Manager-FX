@@ -11,11 +11,16 @@ const __dirname = path.dirname(__filename);
 const app = express();
 app.use(express.json({ limit: '15mb' }));
 
+function resolveGeminiModel(): string {
+  const cleaned = (process.env.GEMINI_MODEL ?? '').trim().replace(/^models\//i, '');
+  return /^gemini-[a-z0-9._-]+$/i.test(cleaned) ? cleaned : 'gemini-4-hydrogen';
+}
+
 app.get('/api/config', (_req, res) => {
-  const serverKey = (process.env.OPENAI_API_KEY ?? '').trim();
+  const serverKey = (process.env.GEMINI_API_KEY ?? '').trim();
   const enableRaw = (process.env.ENABLE_AI ?? 'true').toLowerCase();
   const enabled = ['true', '1', 'yes'].includes(enableRaw);
-  const model = (process.env.OPENAI_MODEL ?? 'gpt-4.1').trim() || 'gpt-4.1';
+  const model = resolveGeminiModel();
   res.json({
     serverKeyConfigured: Boolean(serverKey),
     enabled,
@@ -62,17 +67,17 @@ app.post('/api/ai/chat', async (req, res) => {
       res.status(403).json({ error: 'AI is disabled by server configuration.' });
       return;
     }
-    const effectiveKey = (apiKey ?? '').trim() || (process.env.OPENAI_API_KEY ?? '').trim();
+    const effectiveKey = (apiKey ?? '').trim() || (process.env.GEMINI_API_KEY ?? '').trim();
     if (!effectiveKey) {
-      res.status(400).json({ error: 'OpenAI API key is not configured.' });
+      res.status(400).json({ error: 'Gemini API key is not configured.' });
       return;
     }
-    const model = (process.env.OPENAI_MODEL ?? 'gpt-4.1').trim() || 'gpt-4.1';
+    const model = resolveGeminiModel();
     const output = await respond(effectiveKey, model, messages, workspace);
     res.json(output);
   } catch (err: any) {
     res.status(500).json({
-      error: err?.message ?? 'AI request failed. Check server configuration, model access, and API billing.',
+      error: err?.message ?? 'Gemini request failed. Check your API key, model access, and quota.',
     });
   }
 });

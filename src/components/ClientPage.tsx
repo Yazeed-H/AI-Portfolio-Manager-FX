@@ -587,7 +587,7 @@ export const ClientPage: React.FC<ClientPageProps> = ({
 
             {!(aiConfigured && aiEnabled) && (
               <div className="rounded-[9px] border border-[#cde0ff] bg-[#edf4ff] px-3.5 py-2.5 text-xs text-[#102447]">
-                Open “Connect AI” in the sidebar and enter your OpenAI API key. A server-side key in
+                Open “Connect AI” in the sidebar and enter your Gemini API key. A server-side key in
                 environment settings also works.
               </div>
             )}
@@ -654,7 +654,7 @@ export const ClientPage: React.FC<ClientPageProps> = ({
                 onChange={(e) => setShareToAi(e.target.checked)}
                 className="h-4 w-4 accent-[#075dff]"
               />
-              <span>Send this client profile and results to OpenAI when chatting</span>
+              <span>Send this client profile and results to Gemini when chatting</span>
             </label>
 
             <form onSubmit={handleChatSubmit} className="flex items-center gap-2">

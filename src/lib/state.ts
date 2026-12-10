@@ -33,6 +33,10 @@ export const DEFAULT_CLIENT_STATE: ClientState = {
   eq_shock: -20.0,
   yield_shock: 100,
   fx_shock: 0.0,
+  hedge_ratio: 0.0,
+  cad_rf_pct: 3.0,
+  usd_rf_pct: 5.0,
+  uip_beta: -0.565,
   goals: [],
   asset_settings: {},
 };
@@ -149,14 +153,20 @@ export function buildPayload(
     stress: {
       equity_return: s.eq_shock / 100,
       yield_delta_bps: s.yield_shock,
-      fx_return: 0.0,
+      fx_return: s.fx_shock / 100,
+    },
+    international: {
+      hedge_ratio: s.hedge_ratio / 100,
+      cad_rf: s.cad_rf_pct / 100,
+      usd_rf: s.usd_rf_pct / 100,
+      uip_beta: s.uip_beta,
     },
     goals: s.goals,
     results: { ...results },
   };
 }
 
-export type FingerprintGroup = 'plan' | 'market' | 'risk' | 'shock' | 'policy';
+export type FingerprintGroup = 'plan' | 'market' | 'risk' | 'shock' | 'policy' | 'international';
 
 export function inputFingerprints(payload: WorkspacePayload): Record<FingerprintGroup, string> {
   const { risk_free_rate: _rf, ...marketRest } = payload.market;
@@ -192,6 +202,7 @@ export function inputFingerprints(payload: WorkspacePayload): Record<Fingerprint
     },
     shock: payload.stress,
     policy: payload.policy,
+    international: payload.international ?? {},
   };
 
   return {
@@ -200,6 +211,7 @@ export function inputFingerprints(payload: WorkspacePayload): Record<Fingerprint
     risk: sha256Sync(stableStringify(groups.risk)),
     shock: sha256Sync(stableStringify(groups.shock)),
     policy: sha256Sync(stableStringify(groups.policy)),
+    international: sha256Sync(stableStringify(groups.international)),
   };
 }
 
@@ -223,6 +235,7 @@ export function invalidatedModules(
       'benchmark',
       'stress_test',
       'rebalancing',
+      'international_finance',
     ] as ModelName[]) {
       models.add(m);
     }
@@ -236,6 +249,7 @@ export function invalidatedModules(
       'benchmark',
       'stress_test',
       'rebalancing',
+      'international_finance',
     ] as ModelName[]) {
       models.add(m);
     }
@@ -247,6 +261,7 @@ export function invalidatedModules(
       'benchmark',
       'stress_test',
       'rebalancing',
+      'international_finance',
     ] as ModelName[]) {
       models.add(m);
     }
@@ -258,6 +273,11 @@ export function invalidatedModules(
   }
   if (changed.has('policy')) {
     for (const m of ['rebalancing', 'risk_metrics'] as ModelName[]) {
+      models.add(m);
+    }
+  }
+  if (changed.has('international')) {
+    for (const m of ['international_finance', 'stress_test', 'rebalancing'] as ModelName[]) {
       models.add(m);
     }
   }

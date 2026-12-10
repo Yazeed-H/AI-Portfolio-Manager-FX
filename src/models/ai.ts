@@ -1,4 +1,4 @@
-import OpenAI from 'openai';
+import { GoogleGenAI, Type, type FunctionDeclaration } from '@google/genai';
 import { validateObservation, type BondObservationInput } from './bond_yields';
 import { submitForecast, type CashflowForecastInput } from './cashflows';
 import { invalidateDependents, MODULES, runModel } from './engine';
@@ -8,113 +8,102 @@ let SYSTEM = `You are Universal, an investment research assistant. Converse with
 
 SYSTEM += ` CASH-FLOW FORECAST WORKFLOW: Use the current applied client profile to forecast one row for every year from 1 through client.horizon_years. Forecast nominal disposable income, living expenses and other signed net cash flows in client.base_currency. Respect stated income, expenses, growth assumptions, goals, age and retirement age; reflect the change in labor income at retirement and explain any pension assumptions. If only gross income is supplied, explicitly explain the estimated disposable-income assumption instead of investing gross salary. Do not build a tax calculation module. Positive other_net_cashflow means additional money entering the portfolio; negative means an extra withdrawal. The backend separately deducts all amounts entered in the goals table in their specified years. Never include those entered goal amounts in expenses or other_net_cashflow, because that would double count them. Do not double count expenses or deduct emergency reserves a second time. The backend computes yearly net contribution as disposable_income - expenses + other_net_cashflow - entered goal withdrawals, with all cash flows at year end. Label all projections and assumptions as forecasts, not observed facts. Use the client's terminal wealth target (client.inheritance_target); do not put that target into other_net_cashflow, because the backend adds it separately. Do not change the investment horizon or client inputs through the cash-flow tool. If client assumptions need revision, use the existing propose_assumptions tool and wait for the user to apply them before calculating. Call submit_cashflow_forecast first so the backend validates and calculates the net cash flows. Then call run_model(required_return) to find the minimum feasible annual funding return. Do not invent required-return or optimization results. Once return_risk has an existing SPY forecast, run optimization. Whenever the applied profile changes, submit a fresh cash-flow forecast.`;
 
-SYSTEM += ` Backend finds the minimum feasible constant annual funding return with nonnegative wealth in every year and terminal wealth at least the stated target. Do not claim terminal wealth must equal the target or that the result is always a unique IRR. An earlier withdrawal can bind and leave terminal surplus.`;
+SYSTEM += ` Backend finds the minimum feasible constant annual funding return with nonnegative wealth in every year and terminal wealth at least the stated target. Do not claim terminal wealth must equal the target or that the result is always a unique IRR. An earlier withdrawal can bind and leave terminal surplus. Call international_finance after market_data to evaluate currency risk decomposition, natural-hedge thresholds (rho < -sigma_fx/(2*sigma_local)), minimum-variance and mean-variance optimal FX hedge ratios, CAPM beta decomposition (beta_local + beta_fx), and CIP/UIP carry trade metrics. stress_test also incorporates FX return shocks compounded multiplicatively with unhedged foreign currency exposure (1 + R_local)(1 + (1 - hedge_ratio)*R_FX) - 1.`;
 
-const TOOL = {
-  type: 'function' as const,
-  name: 'run_model',
-  description:
-    'Run one registered financial model with the current full workspace snapshot. Missing adapters return not_connected.',
-  parameters: {
-    type: 'object',
-    properties: {
-      module: { type: 'string', enum: Object.keys(MODULES) },
-    },
-    required: ['module'],
-    additionalProperties: false,
-  },
-  strict: true,
-};
-
-const PROPOSE = {
-  type: 'function' as const,
-  name: 'propose_assumptions',
-  description: 'Propose editable client assumptions for explicit application in the interface.',
-  parameters: {
-    type: 'object',
-    properties: {
-      risk_aversion: { type: 'number' },
-      expenses: { type: 'number' },
-      wage_growth: { type: 'number' },
-      expense_growth: { type: 'number' },
-      reserve: { type: 'number' },
-      tickers: { type: 'string' },
-      rationale: { type: 'string' },
-    },
-    required: [
-      'risk_aversion',
-      'expenses',
-      'wage_growth',
-      'expense_growth',
-      'reserve',
-      'tickers',
-      'rationale',
-    ],
-    additionalProperties: false,
-  },
-  strict: true,
-};
-
-const BOND_YIELD_TOOL = {
-  type: 'function' as const,
-  name: 'submit_bond_yield',
-  description:
-    'Submit an issuer-published bond ETF YTM found using web search for an applied reviewed ticker. Annual decimal, as-of date and evidence required.',
-  parameters: {
-    type: 'object',
-    properties: {
-      ticker: { type: 'string' },
-      ytm: { type: 'number' },
-      as_of_date: { type: 'string' },
-      source_url: { type: 'string' },
-      issuer: { type: 'string' },
-      metric: { type: 'string', enum: ['yield_to_maturity'] },
-      evidence_quote: { type: 'string' },
-    },
-    required: ['ticker', 'ytm', 'as_of_date', 'source_url', 'issuer', 'metric', 'evidence_quote'],
-    additionalProperties: false,
-  },
-  strict: true,
-};
-
-const CASHFLOW_FORECAST_TOOL = {
-  type: 'function' as const,
-  name: 'submit_cashflow_forecast',
-  description:
-    'Submit AI-projected annual nominal disposable income, expenses and other net cash flows for the current applied client profile. This supplies cashflows to the DCF model; it does not compute required return or change client inputs.',
-  parameters: {
-    type: 'object',
-    properties: {
-      currency: { type: 'string' },
-      assumptions: {
-        type: 'string',
-        description:
-          'Explain disposable-income, income growth, retirement, expense and extra cash-flow assumptions.',
-      },
-      years: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: {
-            year: { type: 'integer' },
-            disposable_income: { type: 'number' },
-            expenses: { type: 'number' },
-            other_net_cashflow: {
-              type: 'number',
-              description:
-                'Other signed net cash flow, excluding all entered future-goal amounts and the terminal wealth target.',
-            },
-          },
-          required: ['year', 'disposable_income', 'expenses', 'other_net_cashflow'],
-          additionalProperties: false,
+const GEMINI_TOOLS: FunctionDeclaration[] = [
+  {
+    name: 'run_model',
+    description:
+      'Run one registered financial model with the current full workspace snapshot. Missing adapters return not_connected.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        module: {
+          type: Type.STRING,
+          enum: Object.keys(MODULES),
         },
       },
+      required: ['module'],
     },
-    required: ['currency', 'assumptions', 'years'],
-    additionalProperties: false,
   },
-  strict: true,
-};
+  {
+    name: 'propose_assumptions',
+    description: 'Propose editable client assumptions for explicit application in the interface.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        risk_aversion: { type: Type.NUMBER },
+        expenses: { type: Type.NUMBER },
+        wage_growth: { type: Type.NUMBER },
+        expense_growth: { type: Type.NUMBER },
+        reserve: { type: Type.NUMBER },
+        tickers: { type: Type.STRING },
+        rationale: { type: Type.STRING },
+      },
+      required: [
+        'risk_aversion',
+        'expenses',
+        'wage_growth',
+        'expense_growth',
+        'reserve',
+        'tickers',
+        'rationale',
+      ],
+    },
+  },
+  {
+    name: 'submit_bond_yield',
+    description:
+      'Submit an issuer-published bond ETF YTM found using web search for an applied reviewed ticker. Annual decimal, as-of date and evidence required.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        ticker: { type: Type.STRING },
+        ytm: { type: Type.NUMBER },
+        as_of_date: { type: Type.STRING },
+        source_url: { type: Type.STRING },
+        issuer: { type: Type.STRING },
+        metric: { type: Type.STRING, enum: ['yield_to_maturity'] },
+        evidence_quote: { type: Type.STRING },
+      },
+      required: ['ticker', 'ytm', 'as_of_date', 'source_url', 'issuer', 'metric', 'evidence_quote'],
+    },
+  },
+  {
+    name: 'submit_cashflow_forecast',
+    description:
+      'Submit AI-projected annual nominal disposable income, expenses and other net cash flows for the current applied client profile. This supplies cashflows to the DCF model; it does not compute required return or change client inputs.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        currency: { type: Type.STRING },
+        assumptions: {
+          type: Type.STRING,
+          description:
+            'Explain disposable-income, income growth, retirement, expense and extra cash-flow assumptions.',
+        },
+        years: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              year: { type: Type.INTEGER },
+              disposable_income: { type: Type.NUMBER },
+              expenses: { type: Type.NUMBER },
+              other_net_cashflow: {
+                type: Type.NUMBER,
+                description:
+                  'Other signed net cash flow, excluding all entered future-goal amounts and the terminal wealth target.',
+              },
+            },
+            required: ['year', 'disposable_income', 'expenses', 'other_net_cashflow'],
+          },
+        },
+      },
+      required: ['currency', 'assumptions', 'years'],
+    },
+  },
+];
 
 export function modelView(moduleName: string, result: ModelResult): ModelResult {
   if (moduleName !== 'market_data' || !result || typeof result !== 'object') {
@@ -122,7 +111,12 @@ export function modelView(moduleName: string, result: ModelResult): ModelResult 
   }
   const summary: ModelResult = { status: result.status };
   for (const [k, v] of Object.entries(result)) {
-    if (k !== 'adjusted_close' && k !== 'risk_free_rates') {
+    if (
+      k !== 'adjusted_close' &&
+      k !== 'local_adjusted_close' &&
+      k !== 'fx_series' &&
+      k !== 'risk_free_rates'
+    ) {
       summary[k] = v;
     }
   }
@@ -134,204 +128,292 @@ export function modelView(moduleName: string, result: ModelResult): ModelResult 
   return summary;
 }
 
-function extractSearchSources(response: any): string[] {
+function extractGeminiSearchSources(response: any): string[] {
   const urls: string[] = [];
-  for (const item of response?.output ?? []) {
-    if (item?.type === 'web_search_call') {
-      for (const s of item?.action?.sources ?? []) {
-        if (s?.url) urls.push(s.url);
-      }
-    }
-    for (const part of item?.content ?? []) {
-      for (const ann of part?.annotations ?? []) {
-        if (ann?.type === 'url_citation' && ann?.url) urls.push(ann.url);
-      }
-    }
+  for (const chunk of response?.candidates?.[0]?.groundingMetadata?.groundingChunks ?? []) {
+    const uri = chunk?.web?.uri;
+    if (typeof uri === 'string' && uri) urls.push(uri);
   }
   return urls;
 }
 
+function buildCondensedWorkspace(workspace: WorkspacePayload): WorkspacePayload {
+  const condensedResults: Record<string, ModelResult> = {};
+  for (const [name, res] of Object.entries(workspace.results ?? {})) {
+    condensedResults[name] = modelView(name, res);
+  }
+  return { ...workspace, results: condensedResults };
+}
+
+async function executeToolCall(
+  name: string,
+  rawArgs: unknown,
+  workspace: WorkspacePayload,
+  sourceUrls: Set<string>,
+  traces: Array<{ module: string; result: ModelResult; applied?: boolean }>
+): Promise<ModelResult> {
+  let args: any = {};
+  let result: ModelResult;
+  try {
+    args = typeof rawArgs === 'string' ? JSON.parse(rawArgs) : rawArgs ?? {};
+
+    if (name === 'submit_cashflow_forecast') {
+      result = submitForecast(workspace, args as CashflowForecastInput);
+      workspace.results.cashflows = result;
+      traces.push({ module: 'cashflows', result });
+      for (const dep of [
+        'required_return',
+        'optimization',
+        'risk_metrics',
+        'benchmark',
+        'stress_test',
+        'rebalancing',
+        'international_finance',
+      ] as ModelName[]) {
+        const pending: ModelResult = {
+          status: 'not_connected',
+          message: 'Cash-flow forecast updated. Recalculate dependent models.',
+        };
+        workspace.results[dep] = pending;
+        traces.push({ module: dep, result: pending });
+      }
+      return result;
+    }
+
+    if (name === 'submit_bond_yield') {
+      const observation = validateObservation(
+        args as BondObservationInput,
+        workspace.market?.reviewed_tickers ?? [],
+        sourceUrls
+      );
+      const observations = { ...(workspace.results.bond_yields?.observations ?? {}) };
+      observations[observation.ticker] = observation;
+      result = { status: 'ok', observations };
+      workspace.results.bond_yields = result;
+      const pending: ModelResult = {
+        status: 'not_connected',
+        message: 'Bond YTM updated. Download market data again.',
+      };
+      workspace.results.market_data = pending;
+      traces.push({ module: 'market_data', result: pending });
+      for (const c of invalidateDependents(workspace.results, 'market_data')) {
+        traces.push(c);
+      }
+      traces.push({ module: 'bond_yields', result });
+      return result;
+    }
+
+    if (name === 'propose_assumptions') {
+      const values: Record<string, any> = {};
+      for (const [k, v] of Object.entries(args)) {
+        if (k !== 'rationale') values[k] = v;
+      }
+      const limits: Record<string, [number, number]> = {
+        risk_aversion: [0.1, 30],
+        expenses: [0, 1e12],
+        wage_growth: [-20, 30],
+        expense_growth: [-10, 30],
+        reserve: [0, 1e12],
+      };
+      for (const [k, [lo, hi]] of Object.entries(limits)) {
+        if (typeof values[k] !== 'number' || values[k] < lo || values[k] > hi) {
+          throw new Error('Assumption out of bounds');
+        }
+      }
+      result = {
+        status: 'ok',
+        values,
+        rationale: args.rationale,
+        message: 'Proposed only; user must apply in interface.',
+      };
+      traces.push({ module: 'propose_assumptions', result });
+      return result;
+    }
+
+    if (name !== 'run_model') {
+      throw new Error('Unregistered tool');
+    }
+    const modName = args.module as ModelName;
+    result = await runModel(modName, workspace);
+    for (const c of invalidateDependents(workspace.results, modName)) {
+      traces.push(c);
+    }
+    workspace.results[modName] = result;
+    traces.push({ module: modName, result, applied: true });
+    return modelView(modName, result);
+  } catch (err: any) {
+    result = {
+      status: 'error',
+      message: err?.message ?? 'Model could not complete.',
+    };
+    const moduleName =
+      name === 'submit_cashflow_forecast'
+        ? 'cashflows'
+        : name === 'submit_bond_yield'
+        ? 'bond_yields'
+        : name === 'propose_assumptions'
+        ? 'propose_assumptions'
+        : args?.module ?? 'unknown';
+    traces.push({ module: moduleName, result, applied: false });
+    return modelView(moduleName, result);
+  }
+}
+
+function normalizeGeminiModel(raw: string): string {
+  const cleaned = (raw ?? '').trim().replace(/^models\//i, '');
+  if (/^gemini-[a-z0-9._-]+$/i.test(cleaned)) {
+    return cleaned;
+  }
+  return 'gemini-4-hydrogen';
+}
+
+function parseGeminiErrorMessage(err: any): string {
+  const raw = typeof err?.message === 'string' ? err.message : String(err ?? 'Gemini request failed.');
+  try {
+    const parsed = JSON.parse(raw);
+    const msg = parsed?.error?.message;
+    if (typeof msg === 'string' && msg) return msg;
+  } catch {
+    // plain message
+  }
+  return raw;
+}
+
+function isModelRetryableError(err: any): boolean {
+  const msg = parseGeminiErrorMessage(err).toLowerCase();
+  return (
+    msg.includes('unexpected model name format') ||
+    msg.includes('not found') ||
+    msg.includes('not supported for generatecontent') ||
+    msg.includes('is not a valid model') ||
+    msg.includes('includeserversidetoolinvocations') ||
+    msg.includes('tool use with function calling is unsupported') ||
+    msg.includes('multiple tools')
+  );
+}
+
 export async function respond(
   apiKey: string,
-  model: string,
+  requestedModel: string,
   messages: ChatMessage[],
   workspaceInput: WorkspacePayload
 ): Promise<{
   reply: string;
   traces: Array<{ module: string; result: ModelResult; applied?: boolean }>;
 }> {
-  const client = new OpenAI({ apiKey, timeout: 60000, maxRetries: 1 });
   const workspace: WorkspacePayload = {
     ...workspaceInput,
     results: { ...(workspaceInput.results ?? {}) },
   };
-  const condensedResults: Record<string, ModelResult> = {};
-  for (const [name, res] of Object.entries(workspace.results)) {
-    condensedResults[name] = modelView(name, res);
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+
+  const primaryModel = normalizeGeminiModel(requestedModel);
+  const candidateConfigs: Array<{ model: string; hybridSearch: boolean }> = [
+    { model: primaryModel, hybridSearch: true },
+    { model: primaryModel, hybridSearch: false },
+  ];
+  if (primaryModel !== 'gemini-2.5-flash') {
+    candidateConfigs.push({ model: 'gemini-2.5-flash', hybridSearch: false });
   }
 
-  const history: any[] = [
-    {
-      role: 'developer',
-      content: SYSTEM + '\nWORKSPACE DATA:\n' + JSON.stringify({ ...workspace, results: condensedResults }),
-    },
-    ...messages.slice(-16),
-  ];
+  let activeCandidateIdx = 0;
 
   const traces: Array<{ module: string; result: ModelResult; applied?: boolean }> = [];
   const sourceUrls = new Set<string>();
+  const contents: any[] = messages.slice(-16).map((m) => ({
+    role: m.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: m.content }],
+  }));
 
   for (let step = 0; step < 12; step++) {
-    const response: any = await client.responses.create({
-      model,
-      input: history,
-      parallel_tool_calls: false,
-      tools: [TOOL, PROPOSE, BOND_YIELD_TOOL, CASHFLOW_FORECAST_TOOL, { type: 'web_search' }],
-      include: ['web_search_call.action.sources'] as any,
-      store: false,
-    });
+    const systemInstruction =
+      SYSTEM + '\nWORKSPACE DATA:\n' + JSON.stringify(buildCondensedWorkspace(workspace));
 
-    for (const u of extractSearchSources(response)) sourceUrls.add(u);
-    const calls = (response.output ?? []).filter((item: any) => item.type === 'function_call');
+    let response: any = null;
+    let lastError: any = null;
+
+    while (activeCandidateIdx < candidateConfigs.length) {
+      const cfg = candidateConfigs[activeCandidateIdx];
+      const tools = cfg.hybridSearch
+        ? [{ googleSearch: {} }, { functionDeclarations: GEMINI_TOOLS }]
+        : [{ functionDeclarations: GEMINI_TOOLS }];
+      try {
+        response = await ai.models.generateContent({
+          model: cfg.model,
+          contents,
+          config: {
+            systemInstruction,
+            tools,
+            ...(cfg.hybridSearch
+              ? { toolConfig: { includeServerSideToolInvocations: true } }
+              : {}),
+          },
+        });
+        break;
+      } catch (err: any) {
+        lastError = err;
+        if (step === 0 && isModelRetryableError(err) && activeCandidateIdx + 1 < candidateConfigs.length) {
+          activeCandidateIdx += 1;
+          continue;
+        }
+        throw new Error(parseGeminiErrorMessage(err));
+      }
+    }
+
+    if (!response) {
+      throw new Error(parseGeminiErrorMessage(lastError));
+    }
+
+    for (const u of extractGeminiSearchSources(response)) sourceUrls.add(u);
+
+    const calls = response.functionCalls ?? [];
     if (calls.length === 0) {
       return {
-        reply: response.output_text || 'No text response returned.',
+        reply: response.text || 'No text response returned.',
         traces,
       };
     }
-    history.push(...response.output);
 
-    for (const call of calls) {
-      let args: any = {};
-      let result: ModelResult;
-      try {
-        if (call.name === 'submit_cashflow_forecast') {
-          args = JSON.parse(call.arguments);
-          result = submitForecast(workspace, args as CashflowForecastInput);
-          workspace.results.cashflows = result;
-          traces.push({ module: 'cashflows', result });
-          for (const dep of [
-            'required_return',
-            'optimization',
-            'risk_metrics',
-            'benchmark',
-            'stress_test',
-            'rebalancing',
-          ] as ModelName[]) {
-            const pending: ModelResult = {
-              status: 'not_connected',
-              message: 'Cash-flow forecast updated. Recalculate dependent models.',
-            };
-            workspace.results[dep] = pending;
-            traces.push({ module: dep, result: pending });
-          }
-          history.push({
-            type: 'function_call_output',
-            call_id: call.call_id,
-            output: JSON.stringify(result),
-          });
-          continue;
-        }
-
-        if (call.name === 'submit_bond_yield') {
-          args = JSON.parse(call.arguments);
-          const observation = validateObservation(
-            args as BondObservationInput,
-            workspace.market?.reviewed_tickers ?? [],
-            sourceUrls
-          );
-          const observations = { ...(workspace.results.bond_yields?.observations ?? {}) };
-          observations[observation.ticker] = observation;
-          result = { status: 'ok', observations };
-          workspace.results.bond_yields = result;
-          const pending: ModelResult = {
-            status: 'not_connected',
-            message: 'Bond YTM updated. Download market data again.',
-          };
-          workspace.results.market_data = pending;
-          traces.push({ module: 'market_data', result: pending });
-          for (const c of invalidateDependents(workspace.results, 'market_data')) {
-            traces.push(c);
-          }
-          traces.push({ module: 'bond_yields', result });
-          history.push({
-            type: 'function_call_output',
-            call_id: call.call_id,
-            output: JSON.stringify(result),
-          });
-          continue;
-        }
-
-        if (call.name === 'propose_assumptions') {
-          args = JSON.parse(call.arguments);
-          const values: Record<string, any> = {};
-          for (const [k, v] of Object.entries(args)) {
-            if (k !== 'rationale') values[k] = v;
-          }
-          const limits: Record<string, [number, number]> = {
-            risk_aversion: [0.1, 30],
-            expenses: [0, 1e12],
-            wage_growth: [-20, 30],
-            expense_growth: [-10, 30],
-            reserve: [0, 1e12],
-          };
-          for (const [k, [lo, hi]] of Object.entries(limits)) {
-            if (typeof values[k] !== 'number' || values[k] < lo || values[k] > hi) {
-              throw new Error('Assumption out of bounds');
-            }
-          }
-          result = {
-            status: 'ok',
-            values,
-            rationale: args.rationale,
-            message: 'Proposed only; user must apply in interface.',
-          };
-          traces.push({ module: 'propose_assumptions', result });
-          history.push({
-            type: 'function_call_output',
-            call_id: call.call_id,
-            output: JSON.stringify(result),
-          });
-          continue;
-        }
-
-        if (call.name !== 'run_model') {
-          throw new Error('Unregistered tool');
-        }
-        args = JSON.parse(call.arguments);
-        const modName = args.module as ModelName;
-        result = await runModel(modName, workspace);
-        for (const c of invalidateDependents(workspace.results, modName)) {
-          traces.push(c);
-        }
-        workspace.results[modName] = result;
-        traces.push({ module: modName, result, applied: true });
-        history.push({
-          type: 'function_call_output',
-          call_id: call.call_id,
-          output: JSON.stringify(modelView(modName, result)),
-        });
-      } catch (err: any) {
-        result = {
-          status: 'error',
-          message: err?.message ?? 'Model could not complete.',
-        };
-        const moduleName =
-          call.name === 'submit_cashflow_forecast'
-            ? 'cashflows'
-            : call.name === 'submit_bond_yield'
-            ? 'bond_yields'
-            : call.name === 'propose_assumptions'
-            ? 'propose_assumptions'
-            : args.module ?? 'unknown';
-        traces.push({ module: moduleName, result, applied: false });
-        history.push({
-          type: 'function_call_output',
-          call_id: call.call_id,
-          output: JSON.stringify(modelView(moduleName, result)),
-        });
-      }
+    const previousContent = response.candidates?.[0]?.content;
+    if (previousContent) {
+      contents.push(previousContent);
+    } else {
+      contents.push({
+        role: 'model',
+        parts: calls.map((c: any) => ({ functionCall: c })),
+      });
     }
+
+    const responseParts: any[] = [];
+    for (const call of calls) {
+      const output = await executeToolCall(
+        call.name ?? '',
+        call.args ?? {},
+        workspace,
+        sourceUrls,
+        traces
+      );
+      responseParts.push({
+        functionResponse: {
+          id: call.id,
+          name: call.name ?? '',
+          response: { output },
+        },
+      });
+    }
+    contents.push({
+      role: 'user',
+      parts: responseParts,
+    });
   }
 
   return {

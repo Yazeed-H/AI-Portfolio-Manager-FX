@@ -452,6 +452,35 @@ export function run(payload: WorkspacePayload): ModelResult {
         risk_checks: metrics.checks,
       };
     }
+    const assetCurrencies: Record<string, string> = results.market_data?.asset_currencies ?? {};
+    const deployable = Number(client.deployable_wealth) || 0;
+    const hedgeRatio = payload.international?.hedge_ratio ?? 0;
+    const currMap = new Map<string, { weight: number; assets: number }>();
+    for (const pos of out.weights) {
+      const c = pos.asset_class === 'Cash' ? currency : assetCurrencies[pos.ticker] ?? 'USD';
+      const entry = currMap.get(c) ?? { weight: 0, assets: 0 };
+      entry.weight += pos.weight;
+      if (Math.abs(pos.weight) > 1e-6) entry.assets += 1;
+      currMap.set(c, entry);
+    }
+    out.currency_exposure = Array.from(currMap.entries()).map(([curr, info]) => {
+      const isForeign = curr !== currency;
+      const unhedgedWeight = info.weight;
+      const netFxWeight = isForeign ? unhedgedWeight * (1 - hedgeRatio) : 0;
+      return {
+        currency: curr,
+        assets: info.assets,
+        portfolio_weight: unhedgedWeight,
+        net_unhedged_fx_weight: isForeign ? netFxWeight : 0,
+        amount_base_currency: unhedgedWeight * deployable,
+        status: isForeign
+          ? hedgeRatio > 0
+            ? `${(hedgeRatio * 100).toFixed(0)}% forward hedged`
+            : 'Unhedged foreign currency'
+          : 'Domestic base currency',
+      };
+    });
+
     out.context_signature = contextSignature(payload);
     return out;
   } catch (err: any) {

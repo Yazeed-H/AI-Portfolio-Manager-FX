@@ -1,6 +1,7 @@
 import * as benchmark from './benchmark';
 import * as cashflows from './cashflows';
 import * as client_profile from './client_profile';
+import * as international_finance from './international_finance';
 import * as market_data from './market_data';
 import * as optimization from './optimization';
 import * as rebalancing from './rebalancing';
@@ -18,17 +19,48 @@ export const MODULES: Record<ModelName, string> = {
   return_risk: 'Beta / forecasts / covariance',
   optimization: 'Constraints and forecasts → portfolio weights',
   risk_metrics: 'VaR / ES',
-  stress_test: 'Equity / bond yield shocks → stressed portfolio',
+  stress_test: 'Equity / bond yield / FX shocks → stressed portfolio',
   rebalancing: 'Policy and holdings → hold / rebalance decision',
   benchmark: 'Comparable performance results',
+  international_finance: 'Currency risk, natural hedge, CIP/UIP & optimal FX hedge ratio',
 };
 
 export const DEPENDENTS: Partial<Record<ModelName, ModelName[]>> = {
-  market_data: ['return_risk', 'optimization', 'risk_metrics', 'benchmark', 'stress_test', 'rebalancing'],
-  return_risk: ['optimization', 'risk_metrics', 'benchmark', 'stress_test', 'rebalancing'],
-  cashflows: ['required_return', 'optimization', 'risk_metrics', 'benchmark', 'stress_test', 'rebalancing'],
-  required_return: ['optimization', 'risk_metrics', 'benchmark', 'stress_test', 'rebalancing'],
-  optimization: ['risk_metrics', 'benchmark', 'stress_test', 'rebalancing'],
+  market_data: [
+    'return_risk',
+    'optimization',
+    'risk_metrics',
+    'benchmark',
+    'stress_test',
+    'rebalancing',
+    'international_finance',
+  ],
+  return_risk: [
+    'optimization',
+    'risk_metrics',
+    'benchmark',
+    'stress_test',
+    'rebalancing',
+    'international_finance',
+  ],
+  cashflows: [
+    'required_return',
+    'optimization',
+    'risk_metrics',
+    'benchmark',
+    'stress_test',
+    'rebalancing',
+    'international_finance',
+  ],
+  required_return: [
+    'optimization',
+    'risk_metrics',
+    'benchmark',
+    'stress_test',
+    'rebalancing',
+    'international_finance',
+  ],
+  optimization: ['risk_metrics', 'benchmark', 'stress_test', 'rebalancing', 'international_finance'],
   stress_test: ['rebalancing', 'risk_metrics'],
   rebalancing: ['risk_metrics'],
 };
@@ -60,6 +92,7 @@ const RUNNERS: Record<ModelName, (payload: WorkspacePayload) => ModelResult | Pr
   stress_test: stress_test.run,
   rebalancing: rebalancing.run,
   benchmark: benchmark.run,
+  international_finance: international_finance.run,
 };
 
 export async function runModel(moduleName: ModelName, payload: WorkspacePayload): Promise<ModelResult> {

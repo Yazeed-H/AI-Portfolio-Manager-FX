@@ -1,5 +1,8 @@
 {
   "name": "Universal — AI Portfolio Manager",
   "description": "Investment research workspace for client profiling, DCF funding return, CAPM/AR(1) forecasting, mean-variance portfolio optimization, VaR/ES risk metrics, stress testing, and rebalancing.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

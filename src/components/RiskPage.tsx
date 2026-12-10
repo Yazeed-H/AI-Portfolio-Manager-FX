@@ -125,9 +125,31 @@ export const RiskPage: React.FC<RiskPageProps> = ({
               />
             </div>
 
+            <div>
+              <div className="mb-1 flex items-center justify-between text-xs font-semibold text-[#183257]">
+                <span>FX return shock (USD vs CAD) · %</span>
+                <span className="text-[#075dff]">
+                  {state.fx_shock >= 0 ? `+${state.fx_shock.toFixed(1)}%` : `${state.fx_shock.toFixed(1)}%`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={-30}
+                max={30}
+                step={0.5}
+                value={state.fx_shock}
+                onChange={(e) => updateState({ fx_shock: Number(e.target.value) })}
+                className="w-full accent-[#075dff]"
+              />
+            </div>
+
             <p className="text-xs text-[#607492]">
-              Bond returns use the duration approximation. FX stress is outside this update and is
-              held at zero. Risk checks use existing forecasts and covariance.
+              Foreign-currency holdings compound exact local and unhedged FX shocks:{' '}
+              <span className="font-mono">
+                (1 + R_local)(1 + (1 − {state.hedge_ratio.toFixed(0)}%)·R_FX) − 1
+              </span>
+              . Bond local returns use the duration approximation. Adjust the FX forward hedge
+              ratio in International Finance.
             </p>
 
             <button
