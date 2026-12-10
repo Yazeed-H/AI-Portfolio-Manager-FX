@@ -103,7 +103,10 @@ export function run(payload: WorkspacePayload): ModelResult {
     if (marketData.currency !== currency) {
       throw new Error("Adjusted prices must use the client's base currency.");
     }
-    const tickers = Array.from(new Set(payload.market.reviewed_tickers));
+    const rawTickers = Array.isArray(marketData.reviewed_tickers)
+      ? marketData.reviewed_tickers
+      : payload.market.reviewed_tickers;
+    const tickers = Array.from(new Set(rawTickers));
     if (tickers.length === 0) {
       throw new Error('Apply at least one reviewed equity ticker.');
     }

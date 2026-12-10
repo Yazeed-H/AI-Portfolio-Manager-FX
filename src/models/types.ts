@@ -69,16 +69,33 @@ export interface ChatMessage {
   content: string;
 }
 
+export type ProposableClientField =
+  | 'age'
+  | 'risk_aversion'
+  | 'wealth'
+  | 'income'
+  | 'horizon'
+  | 'retirement_age'
+  | 'currency'
+  | 'reserve'
+  | 'esg'
+  | 'universe'
+  | 'allow_short'
+  | 'preferences'
+  | 'expenses'
+  | 'wage_growth'
+  | 'expense_growth'
+  | 'inheritance'
+  | 'goals'
+  | 'confidence'
+  | 'risk_days'
+  | 'max_var'
+  | 'max_es'
+  | 'tickers';
+
 export interface AssumptionProposal {
   status: 'ok';
-  values: {
-    risk_aversion: number;
-    expenses: number;
-    wage_growth: number;
-    expense_growth: number;
-    reserve: number;
-    tickers: string;
-  };
+  values: Partial<Pick<ClientState, ProposableClientField>>;
   rationale: string;
   message: string;
 }

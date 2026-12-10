@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { respond } from './src/models/ai';
@@ -8,18 +9,46 @@ import type { ChatMessage, ModelName, ModelResult, WorkspacePayload } from './sr
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+for (const envFile of ['.env', '.env.local']) {
+  const envPath = path.join(__dirname, envFile);
+  if (fs.existsSync(envPath)) {
+    for (const rawLine of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq === -1) continue;
+      const key = line.slice(0, eq).trim();
+      let val = line.slice(eq + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1);
+      }
+      if (key && !(process.env[key] ?? '').trim()) {
+        process.env[key] = val;
+      }
+    }
+  }
+}
+
 const app = express();
 app.use(express.json({ limit: '15mb' }));
 
-function resolveGeminiModel(): string {
-  const cleaned = (process.env.GEMINI_MODEL ?? '').trim().replace(/^models\//i, '');
-  return /^gemini-[a-z0-9._-]+$/i.test(cleaned) ? cleaned : 'gemini-4-hydrogen';
+function resolveGeminiModel(override?: string): string {
+  const candidate = (override ?? process.env.GEMINI_MODEL ?? '').trim().replace(/^models\//i, '');
+  return /^gemini-[a-z0-9._-]+$/i.test(candidate) ? candidate : 'gemini-4-hydrogen';
+}
+
+function isAiEnabled(): boolean {
+  const raw = (process.env.ENABLE_AI ?? '').trim().toLowerCase();
+  if (!raw) return true;
+  return !['false', '0', 'no', 'off', 'disabled'].includes(raw);
 }
 
 app.get('/api/config', (_req, res) => {
   const serverKey = (process.env.GEMINI_API_KEY ?? '').trim();
-  const enableRaw = (process.env.ENABLE_AI ?? 'true').toLowerCase();
-  const enabled = ['true', '1', 'yes'].includes(enableRaw);
+  const enabled = isAiEnabled();
   const model = resolveGeminiModel();
   res.json({
     serverKeyConfigured: Boolean(serverKey),
@@ -56,31 +85,54 @@ app.post('/api/model/:module', async (req, res) => {
 
 app.post('/api/ai/chat', async (req, res) => {
   try {
-    const { apiKey, messages, workspace } = req.body as {
+    const { apiKey, model: requestedModel, messages, workspace } = req.body as {
       apiKey?: string;
+      model?: string;
       messages: ChatMessage[];
       workspace: WorkspacePayload;
     };
-    const enableRaw = (process.env.ENABLE_AI ?? 'true').toLowerCase();
-    const enabled = ['true', '1', 'yes'].includes(enableRaw);
-    if (!enabled) {
+    if (!isAiEnabled()) {
       res.status(403).json({ error: 'AI is disabled by server configuration.' });
       return;
     }
     const effectiveKey = (apiKey ?? '').trim() || (process.env.GEMINI_API_KEY ?? '').trim();
     if (!effectiveKey) {
-      res.status(400).json({ error: 'Gemini API key is not configured.' });
+      res.status(400).json({
+        error:
+          'Gemini API key is not configured. Enter your key in "Connect AI" or set GEMINI_API_KEY in Settings > Secrets.',
+      });
       return;
     }
-    const model = resolveGeminiModel();
+    if (!Array.isArray(messages) || !workspace) {
+      res.status(400).json({ error: 'Invalid chat request payload.' });
+      return;
+    }
+    const model = resolveGeminiModel(requestedModel);
     const output = await respond(effectiveKey, model, messages, workspace);
     res.json(output);
   } catch (err: any) {
-    res.status(500).json({
-      error: err?.message ?? 'Gemini request failed. Check your API key, model access, and quota.',
-    });
+    const httpStatus =
+      typeof err?.httpStatus === 'number' && err.httpStatus >= 400 && err.httpStatus < 600
+        ? err.httpStatus
+        : 500;
+    const message =
+      err?.message ?? 'Gemini request failed. Check your API key, model access, and quota.';
+    console.error(`[api/ai/chat] HTTP ${httpStatus}: ${message}`);
+    res.status(httpStatus).json({ error: message });
   }
 });
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API route not found.' });
+});
+
+app.use(
+  '/api',
+  (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const status = typeof err?.status === 'number' ? err.status : 400;
+    res.status(status).json({ error: err?.message ?? 'Invalid API request.' });
+  }
+);
 
 const PORT = 3000;
 

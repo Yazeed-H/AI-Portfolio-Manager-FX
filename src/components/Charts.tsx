@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
+import { M, Var } from './MathText';
 
-const PALETTE = ['#075dff', '#4d94ff', '#8ac4ff', '#173d85', '#72ded5', '#b2bfff'];
+const PALETTE = ['#075dff', '#4d94ff', '#8ac4ff', '#173d85', '#0ca678', '#b2bfff'];
 
 export interface ChartRow {
   ticker: string;
@@ -17,7 +18,7 @@ export const Charts: React.FC<ChartsProps> = ({ rows, title }) => {
 
   if (!rows || rows.length === 0) {
     return (
-      <div className="rounded-[9px] border border-[#cde0ff] bg-[#edf4ff] px-4 py-3 text-sm text-[#102447]">
+      <div className="rounded-[9px] border border-[var(--border-info)] bg-[var(--bg-info)] px-4 py-3 text-sm text-[var(--text-primary)]">
         No positions in this asset class.
       </div>
     );
@@ -27,7 +28,7 @@ export const Charts: React.FC<ChartsProps> = ({ rows, title }) => {
   const totalAbs = absRows.reduce((acc, r) => acc + r.abs, 0);
   if (totalAbs === 0) {
     return (
-      <div className="rounded-[9px] border border-[#cde0ff] bg-[#edf4ff] px-4 py-3 text-sm text-[#102447]">
+      <div className="rounded-[9px] border border-[var(--border-info)] bg-[var(--bg-info)] px-4 py-3 text-sm text-[var(--text-primary)]">
         No exposure.
       </div>
     );
@@ -52,7 +53,6 @@ export const Charts: React.FC<ChartsProps> = ({ rows, title }) => {
       const endAngle = startAngle + sweep;
       angle = endAngle;
 
-      // Full circle edge case
       if (frac >= 0.9999) {
         return {
           ticker: r.ticker,
@@ -98,7 +98,7 @@ export const Charts: React.FC<ChartsProps> = ({ rows, title }) => {
 
   return (
     <div className="space-y-3">
-      <div className="text-[0.98rem] font-bold text-[#102447]">{fullTitle}</div>
+      <div className="text-[0.98rem] font-bold text-[var(--text-primary)]">{fullTitle}</div>
       <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-center">
         <div className="relative shrink-0">
           <svg width={220} height={220} viewBox="0 0 220 220">
@@ -121,7 +121,7 @@ export const Charts: React.FC<ChartsProps> = ({ rows, title }) => {
                   key={s.ticker}
                   d={s.d}
                   fill={s.color}
-                  stroke="#ffffff"
+                  stroke="var(--chart-stroke)"
                   strokeWidth={1.5}
                   onMouseEnter={() => setHovered(s.ticker)}
                   onMouseLeave={() => setHovered(null)}
@@ -133,13 +133,15 @@ export const Charts: React.FC<ChartsProps> = ({ rows, title }) => {
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
             {hoveredSlice ? (
               <>
-                <span className="text-xs font-bold text-[#102447]">{hoveredSlice.ticker}</span>
-                <span className="text-sm font-bold text-[#075dff]">
+                <span className="text-xs font-bold text-[var(--text-primary)]">
+                  {hoveredSlice.ticker}
+                </span>
+                <span className="tabular-nums text-sm font-bold text-[var(--text-accent)]">
                   {(hoveredSlice.frac * 100).toFixed(1)}%
                 </span>
               </>
             ) : (
-              <span className="text-xs text-[#607492]">{slices.length} items</span>
+              <span className="text-xs text-[var(--text-muted)]">{slices.length} items</span>
             )}
           </div>
         </div>
@@ -150,16 +152,16 @@ export const Charts: React.FC<ChartsProps> = ({ rows, title }) => {
               key={s.ticker}
               onMouseEnter={() => setHovered(s.ticker)}
               onMouseLeave={() => setHovered(null)}
-              className="flex cursor-pointer items-center justify-between rounded px-2 py-1 hover:bg-[#edf4ff]"
+              className="flex cursor-pointer items-center justify-between rounded px-2 py-1 hover:bg-[var(--bg-subtle)]"
             >
               <div className="flex items-center gap-2">
                 <span
                   className="inline-block h-3 w-3 rounded-sm"
                   style={{ backgroundColor: s.color }}
                 />
-                <span className="font-medium text-[#102447]">{s.ticker}</span>
+                <span className="font-medium text-[var(--text-primary)]">{s.ticker}</span>
               </div>
-              <span className="font-semibold text-[#183257]">
+              <span className="tabular-nums font-semibold text-[var(--text-secondary)]">
                 {(s.frac * 100).toFixed(1)}%
               </span>
             </div>
@@ -169,29 +171,40 @@ export const Charts: React.FC<ChartsProps> = ({ rows, title }) => {
 
       {hasShort && (
         <div className="space-y-2 pt-2">
-          <p className="text-xs text-[#607492]">
-            Pie slices are |weight| / sum(|weight|), not signed allocation.
+          <p className="text-xs text-[var(--text-muted)]">
+            Pie slices represent{' '}
+            <M>
+              |<Var sym="w" sub="i" />| / ∑|<Var sym="w" sub="j" />|
+            </M>
+            , not signed allocation.
           </p>
-          <div className="rounded-lg border border-[#d4e1f6] bg-white p-3">
-            <div className="mb-2 text-sm font-bold text-[#102447]">Signed portfolio weights</div>
+          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3">
+            <div className="mb-2 text-sm font-bold text-[var(--text-primary)]">
+              Signed portfolio weights
+            </div>
             <div className="space-y-1.5">
               {rows.map((r) => {
                 const maxAbs = Math.max(...rows.map((x) => Math.abs(x.weight)), 0.01);
                 const pct = Math.min(100, (Math.abs(r.weight) / maxAbs) * 100);
                 const isNeg = r.weight < 0;
                 return (
-                  <div key={r.ticker} className="grid grid-cols-[90px_1fr_65px] items-center gap-2 text-xs">
-                    <span className="truncate font-semibold text-[#102447]">{r.ticker}</span>
-                    <div className="h-4 w-full overflow-hidden rounded bg-[#edf4ff]">
+                  <div
+                    key={r.ticker}
+                    className="grid grid-cols-[90px_1fr_65px] items-center gap-2 text-xs"
+                  >
+                    <span className="truncate font-semibold text-[var(--text-primary)]">
+                      {r.ticker}
+                    </span>
+                    <div className="h-4 w-full overflow-hidden rounded bg-[var(--bg-subtle)]">
                       <div
                         className="h-full rounded"
                         style={{
                           width: `${pct}%`,
-                          backgroundColor: isNeg ? '#d9480f' : '#075dff',
+                          backgroundColor: isNeg ? 'var(--chart-negative)' : 'var(--accent-primary)',
                         }}
                       />
                     </div>
-                    <span className="text-right font-mono font-semibold text-[#102447]">
+                    <span className="tabular-nums text-right font-mono font-semibold text-[var(--text-primary)]">
                       {(r.weight * 100).toFixed(1)}%
                     </span>
                   </div>

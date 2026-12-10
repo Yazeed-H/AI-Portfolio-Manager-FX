@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { validatePortfolioTable } from '../lib/state';
 import type { ClientState, ModelName, ModelResult } from '../models/types';
 import { Charts } from './Charts';
-import { DataTable, Expander, MetricCard, ResultExpander } from './ResultExpander';
+import { M, Var } from './MathText';
+import { DataTable, Expander, MetricCard, PlainEnglishNote, ResultExpander } from './ResultExpander';
 
 interface PortfolioPageProps {
   state: ClientState;
@@ -44,6 +45,53 @@ const DEMO_RESULT: ModelResult = {
     },
   ],
 };
+
+function formatHoldingsHeader(col: string): React.ReactNode {
+  switch (col) {
+    case 'ticker':
+      return 'Ticker';
+    case 'asset_class':
+      return 'Asset class';
+    case 'weight':
+      return (
+        <>
+          Weight (<Var sym="w" />)
+        </>
+      );
+    case 'position':
+      return 'Position';
+    case 'amount_base_currency':
+      return 'Value (base)';
+    case 'within_class_absolute_share':
+      return (
+        <>
+          Class share (<M>|<Var sym="w" />|</M>)
+        </>
+      );
+    case 'forecast_return':
+      return (
+        <>
+          Forecast <Var sym="E" italic={false} />[<Var sym="R" />]
+        </>
+      );
+    case 'capm_return':
+      return (
+        <>
+          CAPM <Var sym="E" italic={false} />[<Var sym="R" />]
+        </>
+      );
+    case 'beta':
+      return <Var sym="β" />;
+    case 'expected_alpha':
+      return (
+        <>
+          Alpha (<Var sym="α" />)
+        </>
+      );
+    default:
+      return col.replace(/_/g, ' ');
+  }
+}
 
 export const PortfolioPage: React.FC<PortfolioPageProps> = ({
   state,
@@ -99,7 +147,6 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
     }
   }
 
-  // Group by asset_class for overview pie
   const classSummary = (() => {
     const map = new Map<string, number>();
     for (const row of df) {
@@ -146,17 +193,17 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-[1.9rem] font-extrabold tracking-tight text-[#0b2148]">
+        <h1 className="text-[1.9rem] font-extrabold tracking-tight text-[var(--text-heading)]">
           Portfolio Overview
         </h1>
-        <p className="text-sm text-[#607492]">
+        <p className="text-sm text-[var(--text-muted)]">
           Review allocation, holdings, forecasts and currency exposure.
         </p>
       </div>
 
       <Expander title="Universe & model controls" defaultOpen={false}>
         <div>
-          <label className="mb-1 block text-xs font-semibold text-[#183257]">
+          <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
             Reviewed tickers · comma separated
           </label>
           <input
@@ -164,24 +211,24 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
             value={state.tickers}
             placeholder="e.g. AAPL, MSFT, IEF"
             onChange={(e) => updateState({ tickers: e.target.value })}
-            className="h-9 w-full rounded-[7px] border border-[#d1dcef] px-3 text-sm text-[#193454]"
+            className="h-9 w-full rounded-[7px] border border-[var(--border-input)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)]"
           />
         </div>
 
         {tickers.length > 0 && (
           <div className="space-y-1.5">
-            <div className="overflow-x-auto rounded-lg border border-[#d4e1f6]">
-              <table className="min-w-full divide-y divide-[#d4e1f6] text-xs">
-                <thead className="bg-[#edf4ff] text-[#183257]">
+            <div className="overflow-x-auto rounded-lg border border-[var(--border-hairline)]">
+              <table className="min-w-full divide-y divide-[var(--border-hairline)] text-xs">
+                <thead className="bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
                   <tr>
-                    <th className="px-3 py-2 text-left font-semibold">ticker</th>
+                    <th className="px-3 py-2 text-left font-semibold">Ticker</th>
                     <th className="px-3 py-2 text-left font-semibold">Asset class</th>
                     <th className="px-3 py-2 text-left font-semibold">
                       Assumed bond ETF maturity · years
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#e6eefb] bg-white">
+                <tbody className="divide-y divide-[var(--border-row)] bg-[var(--bg-surface)]">
                   {tickers.map((t) => {
                     const setting = state.asset_settings[t] ?? {
                       asset_class: 'Auto',
@@ -189,7 +236,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                     };
                     return (
                       <tr key={t}>
-                        <td className="px-3 py-2 font-semibold text-[#102447]">{t}</td>
+                        <td className="px-3 py-2 font-semibold text-[var(--text-primary)]">{t}</td>
                         <td className="px-3 py-1.5">
                           <select
                             value={setting.asset_class}
@@ -198,7 +245,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                                 asset_class: e.target.value as 'Auto' | 'Equity' | 'Bond',
                               })
                             }
-                            className="h-8 rounded border border-[#d1dcef] bg-white px-2 text-xs"
+                            className="h-8 rounded border border-[var(--border-input)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-primary)]"
                           >
                             <option value="Auto">Auto</option>
                             <option value="Equity">Equity</option>
@@ -217,7 +264,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                                 assumed_maturity_years: Number(e.target.value),
                               })
                             }
-                            className="h-8 w-28 rounded border border-[#d1dcef] px-2 text-xs"
+                            className="tabular-nums h-8 w-28 rounded border border-[var(--border-input)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-primary)]"
                           />
                         </td>
                       </tr>
@@ -226,7 +273,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                 </tbody>
               </table>
             </div>
-            <p className="text-xs text-[#607492]">
+            <p className="text-xs text-[var(--text-muted)]">
               Auto uses Yahoo classification. Override an ambiguous classification here. Bond
               holdings must be ETFs. Maturity is used only when published duration/maturity is
               unavailable.
@@ -236,20 +283,24 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
 
         <div className="grid grid-cols-2 gap-3">
           <MetricCard
-            label="FRED DGS30 · cash-rate proxy"
+            label={
+              <>
+                FRED DGS30 · cash-rate proxy (<Var sym="r" sub="f" />)
+              </>
+            }
             value={rate === null ? 'Download data first' : `${(rate * 100).toFixed(2)}%`}
           />
           <MetricCard label="Reporting currency" value={state.currency} />
         </div>
 
         {rate !== null && (
-          <p className="text-xs text-[#607492]">
+          <p className="text-xs text-[var(--text-muted)]">
             FRED observation: {marketData.risk_free_as_of_date ?? '—'}.{' '}
             {marketData.risk_free_proxy_assumption ?? ''}
           </p>
         )}
 
-        <p className="text-xs text-[#607492]">
+        <p className="text-xs text-[var(--text-muted)]">
           Short-selling permission is set in Client &amp; AI. Borrowing is disabled for every
           portfolio.
         </p>
@@ -259,7 +310,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
             type="button"
             disabled={runningModule !== null}
             onClick={() => runModelAction('market_data')}
-            className="min-h-[37px] rounded-[8px] border border-[#b7ccef] bg-white px-3 py-1.5 text-sm font-semibold text-[#075dff] hover:bg-[#f5f8ff] disabled:opacity-50"
+            className="min-h-[37px] rounded-[8px] border border-[var(--border-button)] bg-[var(--bg-surface)] px-3 py-1.5 text-sm font-semibold text-[var(--text-accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
           >
             {runningModule === 'market_data' ? 'Downloading…' : 'Download market data'}
           </button>
@@ -267,7 +318,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
             type="button"
             disabled={runningModule !== null}
             onClick={() => runModelAction('return_risk')}
-            className="min-h-[37px] rounded-[8px] border border-[#b7ccef] bg-white px-3 py-1.5 text-sm font-semibold text-[#075dff] hover:bg-[#f5f8ff] disabled:opacity-50"
+            className="min-h-[37px] rounded-[8px] border border-[var(--border-button)] bg-[var(--bg-surface)] px-3 py-1.5 text-sm font-semibold text-[var(--text-accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
           >
             {runningModule === 'return_risk' ? 'Estimating…' : 'Estimate returns & beta'}
           </button>
@@ -275,46 +326,89 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
             type="button"
             disabled={runningModule !== null}
             onClick={() => runModelAction('optimization')}
-            className="min-h-[37px] rounded-[8px] border border-[#075dff] bg-[#075dff] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#004bdb] disabled:opacity-50"
+            className="min-h-[37px] rounded-[8px] border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-1.5 text-sm font-semibold text-[var(--text-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
           >
             {runningModule === 'optimization' ? 'Optimizing…' : 'Optimize portfolio'}
           </button>
         </div>
 
         <ResultExpander moduleName="market_data" result={results.market_data} />
+        {results.market_data?.status === 'ok' &&
+          Array.isArray(results.market_data.dropped_tickers) &&
+          results.market_data.dropped_tickers.length > 0 && (
+            <div className="rounded-[9px] border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/50 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+              <strong>Dropped tickers (missing data or YTM):</strong>{' '}
+              {results.market_data.dropped_tickers
+                .map((d: any) => `${d.ticker} (${d.reason})`)
+                .join(' · ')}
+            </div>
+          )}
         <ResultExpander moduleName="return_risk" result={results.return_risk} />
         <ResultExpander moduleName="optimization" result={results.optimization} />
 
         {estimates?.status === 'ok' && Array.isArray(estimates.estimates) && (
           <div className="space-y-1.5">
-            <DataTable rows={estimates.estimates} />
-            <p className="text-xs text-[#607492]">
-              SHORT_SIGNAL identifies alpha below −2.5%; a short is eligible only when the client
-              also allows it. HOLD_OR_INCLUDE leaves inclusion to the reviewed universe and
-              optimizer; no short is forced.
+            <DataTable
+              rows={estimates.estimates}
+              formatHeader={(c) => {
+                if (c === 'alpha') return <>Alpha (<Var sym="α" />)</>;
+                if (c === 'beta') return <Var sym="β" />;
+                return c.replace(/_/g, ' ');
+              }}
+            />
+            <p className="text-xs text-[var(--text-muted)]">
+              <M>
+                <Var sym="α" /> &lt; −2.5%
+              </M>{' '}
+              flags a short signal; a short is eligible only when the client also allows it.
+              Remaining assets are left to the optimizer; no short is forced.
             </p>
           </div>
         )}
+
+        <PlainEnglishNote>
+          Here you list the stocks and bond funds you&apos;re considering, download real market
+          prices and safe government bond rates, and let the math find the steadiest mix that still
+          aims for your required return.
+        </PlainEnglishNote>
       </Expander>
 
       {state.demo && (
-        <div className="rounded-[9px] border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900">
+        <div className="rounded-[9px] border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/50 px-4 py-2.5 text-xs font-medium text-amber-900 dark:text-amber-200">
           Illustrative preview · these figures are not calculated from this client profile.
         </div>
       )}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <MetricCard label="Expected return" value={r.expected_return_display ?? '—'} />
         <MetricCard
-          label="Required return"
+          label={
+            <>
+              Expected return <M><Var sym="E" italic={false} />[<Var sym="R" sub="p" />]</M>
+            </>
+          }
+          value={r.expected_return_display ?? '—'}
+        />
+        <MetricCard
+          label={
+            <>
+              Required return <M><Var sym="r" sub="req" /></M>
+            </>
+          }
           value={results.required_return?.display_value ?? '—'}
         />
-        <MetricCard label="Portfolio beta" value={r.beta_display ?? '—'} />
+        <MetricCard
+          label={
+            <>
+              Portfolio beta (<Var sym="β" sub="p" />)
+            </>
+          }
+          value={r.beta_display ?? '—'}
+        />
         <MetricCard label="Sharpe ratio" value={r.sharpe_display ?? '—'} />
       </div>
 
       {/* Tabs */}
-      <div className="border-b border-[#d4e1f6]">
+      <div className="border-b border-[var(--border-hairline)]">
         <div className="flex gap-6">
           {[
             { id: 'overview', label: 'Overview' },
@@ -324,10 +418,10 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
               key={t.id}
               type="button"
               onClick={() => setTab(t.id as 'overview' | 'details')}
-              className={`border-b-2 pb-2 text-sm font-semibold transition-colors ${
+              className={`border-b-2 pb-2 text-sm font-semibold transition-colors whitespace-nowrap ${
                 tab === t.id
-                  ? 'border-[#075dff] text-[#075dff]'
-                  : 'border-transparent text-[#496181] hover:text-[#102447]'
+                  ? 'border-[var(--accent-primary)] text-[var(--text-accent)]'
+                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
               {t.label}
@@ -337,7 +431,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
       </div>
 
       {tableError && (
-        <div className="rounded-[9px] border border-red-300 bg-red-50 px-4 py-2.5 text-xs text-red-800">
+        <div className="rounded-[9px] border border-red-300 dark:border-red-700/70 bg-red-50 dark:bg-red-950/50 px-4 py-2.5 text-xs text-red-800 dark:text-red-200">
           {tableError}
         </div>
       )}
@@ -345,13 +439,22 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
       {r.status === 'ok' && df.length > 0 ? (
         tab === 'overview' ? (
           <div className="grid grid-cols-1 gap-6 pt-2 md:grid-cols-2">
-            <div className="rounded-[12px] border border-[#d4e1f6] bg-white p-4">
+            <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
               <Charts rows={classSummary} title="Asset allocation" />
+              <PlainEnglishNote>
+                This chart shows how your investment money is split between stocks (for growth),
+                bonds (for steadiness), and cash. At the top, Expected return is what this mix aims
+                to earn each year, Beta compares its ups and downs to the overall market (1.0 moves
+                with the market), and the Sharpe ratio measures how much reward you get for the
+                bumpiness—higher is better.
+              </PlainEnglishNote>
             </div>
-            <div className="space-y-4 rounded-[12px] border border-[#d4e1f6] bg-white p-4">
+            <div className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
               <div>
-                <h3 className="text-[1.05rem] font-bold text-[#102447]">Currency exposure</h3>
-                <p className="mt-1 text-xs text-[#607492]">
+                <h3 className="text-[1.05rem] font-bold text-[var(--text-primary)]">
+                  Currency exposure
+                </h3>
+                <p className="mt-1 text-xs text-[var(--text-muted)]">
                   Base-currency reporting includes FX. Listing currency alone does not measure
                   economic currency exposure.
                 </p>
@@ -359,6 +462,13 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                   <div className="mt-2 space-y-1.5">
                     <DataTable
                       rows={r.currency_exposure}
+                      formatHeader={(c) => {
+                        if (c === 'portfolio_weight') return <>Weight (<Var sym="w" />)</>;
+                        if (c === 'net_unhedged_fx_weight')
+                          return <>Unhedged <M>(1 − <Var sym="h" />)<Var sym="w" /></M></>;
+                        if (c === 'amount_base_currency') return 'Amount (base)';
+                        return c.replace(/_/g, ' ');
+                      }}
                       formatCell={(c, v) => {
                         if (v === null || v === undefined) return '—';
                         if (
@@ -373,21 +483,32 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                         return String(v);
                       }}
                     />
-                    <p className="text-[11px] text-[#607492]">
-                      Active forward FX hedge ratio: {state.hedge_ratio.toFixed(0)}%. Configure in
-                      International Finance.
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Active forward FX hedge ratio <Var sym="h" /> ={' '}
+                      <span className="tabular-nums font-semibold">
+                        {state.hedge_ratio.toFixed(0)}%
+                      </span>
+                      . Configure in International Finance.
                     </p>
                   </div>
                 ) : (
-                  <div className="mt-2 rounded-[9px] border border-[#cde0ff] bg-[#edf4ff] px-3.5 py-2.5 text-xs text-[#102447]">
+                  <div className="mt-2 rounded-[9px] border border-[var(--border-info)] bg-[var(--bg-info)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]">
                     Run portfolio optimization to calculate live currency and forward-hedge exposure.
                   </div>
                 )}
+                <PlainEnglishNote>
+                  If you spend Canadian dollars at home but own US stocks, swings in the USD/CAD
+                  exchange rate change your balance even if the stock price doesn&apos;t budge. This
+                  table shows how much is exposed to foreign currency moves versus locked in with a
+                  currency hedge.
+                </PlainEnglishNote>
               </div>
 
               <div>
-                <h3 className="text-[1.05rem] font-bold text-[#102447]">Benchmark comparison</h3>
-                <p className="mt-1 text-xs text-[#607492]">
+                <h3 className="text-[1.05rem] font-bold text-[var(--text-primary)]">
+                  Benchmark comparison
+                </h3>
+                <p className="mt-1 text-xs text-[var(--text-muted)]">
                   Compare the optimized expected return with the existing SPY forecast in the same
                   base currency.
                 </p>
@@ -395,7 +516,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                   type="button"
                   disabled={runningModule !== null}
                   onClick={() => runModelAction('benchmark')}
-                  className="mt-2 min-h-[37px] rounded-[8px] border border-[#b7ccef] bg-white px-3.5 py-1.5 text-sm font-semibold text-[#075dff] hover:bg-[#f5f8ff] disabled:opacity-50"
+                  className="mt-2 min-h-[37px] rounded-[8px] border border-[var(--border-button)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-sm font-semibold text-[var(--text-accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
                 >
                   {runningModule === 'benchmark'
                     ? 'Calculating…'
@@ -408,22 +529,28 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                       <DataTable rows={results.benchmark.comparison} />
                     )}
                 </div>
+                <PlainEnglishNote>
+                  This runs a simple sanity check: is this tailored mix expected to beat just
+                  putting everything into a standard US stock market fund (SPY), measured in your
+                  home currency?
+                </PlainEnglishNote>
               </div>
             </div>
           </div>
         ) : (
           <div className="space-y-4 pt-2">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div className="rounded-[12px] border border-[#d4e1f6] bg-white p-4">
+              <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
                 <Charts rows={equityRows} title="Individual equity composition" />
               </div>
-              <div className="rounded-[12px] border border-[#d4e1f6] bg-white p-4">
+              <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
                 <Charts rows={bondRows} title="Individual bond composition" />
               </div>
             </div>
 
             <DataTable
               rows={detailedView}
+              formatHeader={formatHoldingsHeader}
               formatCell={(c, v) => {
                 if (v === null || v === undefined) return '—';
                 if (c === 'amount_base_currency') {
@@ -432,7 +559,13 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                 if (c === 'beta') return Number(v).toFixed(3);
                 if (
                   typeof v === 'number' &&
-                  ['weight', 'within_class_absolute_share', 'forecast_return', 'capm_return', 'expected_alpha'].includes(c)
+                  [
+                    'weight',
+                    'within_class_absolute_share',
+                    'forecast_return',
+                    'capm_return',
+                    'expected_alpha',
+                  ].includes(c)
                 ) {
                   return `${(v * 100).toFixed(2)}%`;
                 }
@@ -440,16 +573,23 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
               }}
             />
 
-            <p className="text-xs text-[#607492]">
+            <p className="text-xs text-[var(--text-muted)]">
               Weights and amounts refer to the deployable portfolio. Emergency reserves are
               separate. Within-class shares use absolute exposure; signed weights retain long/short
-              direction. Equity CAPM alpha is not automatically a suitable bond pricing model.
+              direction. Equity CAPM <Var sym="α" /> is not automatically a suitable bond pricing
+              model.
             </p>
-            {r.rationale && <p className="text-sm text-[#102447]">{r.rationale}</p>}
+            {r.rationale && <p className="text-sm text-[var(--text-primary)]">{r.rationale}</p>}
+            <PlainEnglishNote>
+              This breaks down every individual stock and bond fund inside your plan. “Long” means
+              owning shares expecting them to grow; “Short” (only when allowed) means betting a weak
+              stock will fall. Alpha tells you whether a stock is expected to earn more (+) or less
+              (−) than another investment with the same market risk.
+            </PlainEnglishNote>
           </div>
         )
       ) : (
-        <div className="rounded-[9px] border border-[#cde0ff] bg-[#edf4ff] px-4 py-3 text-sm text-[#102447]">
+        <div className="rounded-[9px] border border-[var(--border-info)] bg-[var(--bg-info)] px-4 py-3 text-sm text-[var(--text-primary)]">
           Download market data, estimate returns and run optimization to populate holdings. Missing
           cash-flow forecasts or data are reported by the model.
         </div>

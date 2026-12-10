@@ -334,7 +334,10 @@ export function run(payload: WorkspacePayload): ModelResult {
     const estimates: Record<string, any> = Object.fromEntries(
       forecasts.estimates.map((row: any) => [row.ticker, row])
     );
-    const reviewed = new Set(payload.market.reviewed_tickers);
+    const activeReviewed = Array.isArray(results.market_data?.reviewed_tickers)
+      ? results.market_data.reviewed_tickers
+      : payload.market.reviewed_tickers;
+    const reviewed = new Set(activeReviewed);
     if (
       !tickers.length ||
       new Set(tickers).size !== tickers.length ||

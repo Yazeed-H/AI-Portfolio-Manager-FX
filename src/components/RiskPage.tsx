@@ -1,6 +1,7 @@
 import React from 'react';
 import type { ClientState, ModelName, ModelResult } from '../models/types';
-import { DataTable, MetricCard, ResultExpander } from './ResultExpander';
+import { M, Var } from './MathText';
+import { DataTable, MetricCard, PlainEnglishNote, ResultExpander } from './ResultExpander';
 
 interface RiskPageProps {
   state: ClientState;
@@ -26,24 +27,24 @@ export const RiskPage: React.FC<RiskPageProps> = ({
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-[1.9rem] font-extrabold tracking-tight text-[#0b2148]">
+        <h1 className="text-[1.9rem] font-extrabold tracking-tight text-[var(--text-heading)]">
           Risk, Shocks &amp; Rebalancing
         </h1>
-        <p className="text-sm text-[#607492]">
+        <p className="text-sm text-[var(--text-muted)]">
           Assess losses, simulate shocks, and review portfolio adjustments.
         </p>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Left column */}
-        <div className="space-y-4 rounded-[12px] border border-[#d4e1f6] bg-white p-4">
+        <div className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
           <div className="space-y-3">
-            <h3 className="text-[1.12rem] font-bold text-[#102447]">Portfolio risk</h3>
+            <h3 className="text-[1.12rem] font-bold text-[var(--text-primary)]">Portfolio risk</h3>
             <button
               type="button"
               disabled={runningModule !== null}
               onClick={() => runModelAction('risk_metrics')}
-              className="min-h-[37px] rounded-[8px] border border-[#b7ccef] bg-white px-3.5 py-1.5 text-sm font-semibold text-[#075dff] hover:bg-[#f5f8ff] disabled:opacity-50"
+              className="min-h-[37px] rounded-[8px] border border-[var(--border-button)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-sm font-semibold text-[var(--text-accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
             >
               {runningModule === 'risk_metrics'
                 ? 'Calculating…'
@@ -51,18 +52,39 @@ export const RiskPage: React.FC<RiskPageProps> = ({
             </button>
 
             <div className="grid grid-cols-3 gap-2.5">
-              <MetricCard label="Annual volatility" value={risk.volatility_display ?? '—'} />
-              <MetricCard label="VaR" value={risk.var_display ?? '—'} />
-              <MetricCard label="ES" value={risk.es_display ?? '—'} />
+              <MetricCard
+                label={
+                  <>
+                    Annual volatility (<Var sym="σ" sub="p" />)
+                  </>
+                }
+                value={risk.volatility_display ?? '—'}
+              />
+              <MetricCard
+                label={
+                  <>
+                    <Var sym="VaR" italic={false} sub={`${(state.confidence * 100).toFixed(0)}%`} />
+                  </>
+                }
+                value={risk.var_display ?? '—'}
+              />
+              <MetricCard
+                label={
+                  <>
+                    <Var sym="ES" italic={false} sub={`${(state.confidence * 100).toFixed(0)}%`} />
+                  </>
+                }
+                value={risk.es_display ?? '—'}
+              />
             </div>
 
-            <p className="text-xs text-[#607492]">
+            <p className="tabular-nums text-xs text-[var(--text-muted)]">
               {(state.confidence * 100).toFixed(1)}% confidence · {state.risk_days} trading days
             </p>
 
             {risk.status === 'ok' && (
-              <div className="space-y-1 text-sm text-[#102447]">
-                <p className="text-xs text-[#607492]">
+              <div className="tabular-nums space-y-1 text-sm text-[var(--text-primary)]">
+                <p className="text-xs text-[var(--text-muted)]">
                   {risk.portfolio_basis ?? ''} · {risk.currency}{' '}
                   {Number(risk.portfolio_value).toLocaleString(undefined, {
                     minimumFractionDigits: 2,
@@ -70,12 +92,12 @@ export const RiskPage: React.FC<RiskPageProps> = ({
                   })}
                 </p>
                 <p>
-                  VaR:{' '}
+                  <Var sym="VaR" italic={false} />:{' '}
                   {Number(risk.var_amount).toLocaleString(undefined, {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}{' '}
-                  {risk.currency} · ES:{' '}
+                  {risk.currency} · <Var sym="ES" italic={false} />:{' '}
                   {Number(risk.es_amount).toLocaleString(undefined, {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
@@ -86,17 +108,27 @@ export const RiskPage: React.FC<RiskPageProps> = ({
             )}
 
             <ResultExpander moduleName="risk_metrics" result={results.risk_metrics} />
+            <PlainEnglishNote>
+              Annual volatility is how bouncy your investments are in a typical year. VaR (Value at
+              Risk) estimates the biggest dollar drop during an unusually bad stretch (e.g., 95%
+              confidence means only 1 in 20 periods is worse), while ES (Expected Shortfall) shows
+              the average loss if one of those rare worst-case drops actually occurs.
+            </PlainEnglishNote>
           </div>
 
-          <hr className="border-[#d4e1f6]" />
+          <hr className="border-[var(--border-hairline)]" />
 
           <div className="space-y-3">
-            <h3 className="text-[1.12rem] font-bold text-[#102447]">Shock scenario</h3>
+            <h3 className="text-[1.12rem] font-bold text-[var(--text-primary)]">Shock scenario</h3>
 
             <div>
-              <div className="mb-1 flex items-center justify-between text-xs font-semibold text-[#183257]">
-                <span>Equity return shock · %</span>
-                <span className="text-[#075dff]">{state.eq_shock.toFixed(1)}%</span>
+              <div className="mb-1 flex items-center justify-between text-xs font-semibold text-[var(--text-secondary)]">
+                <span>
+                  Equity return shock · <Var sym="R" sub="eq" />
+                </span>
+                <span className="tabular-nums text-[var(--text-accent)]">
+                  {state.eq_shock.toFixed(1)}%
+                </span>
               </div>
               <input
                 type="range"
@@ -105,14 +137,18 @@ export const RiskPage: React.FC<RiskPageProps> = ({
                 step={0.5}
                 value={state.eq_shock}
                 onChange={(e) => updateState({ eq_shock: Number(e.target.value) })}
-                className="w-full accent-[#075dff]"
+                className="w-full accent-[var(--accent-primary)]"
               />
             </div>
 
             <div>
-              <div className="mb-1 flex items-center justify-between text-xs font-semibold text-[#183257]">
-                <span>Bond yield change · basis points</span>
-                <span className="text-[#075dff]">{state.yield_shock} bps</span>
+              <div className="mb-1 flex items-center justify-between text-xs font-semibold text-[var(--text-secondary)]">
+                <span>
+                  Bond yield change · <M>Δ<Var sym="y" /></M> (bps)
+                </span>
+                <span className="tabular-nums text-[var(--text-accent)]">
+                  {state.yield_shock} bps
+                </span>
               </div>
               <input
                 type="range"
@@ -121,15 +157,19 @@ export const RiskPage: React.FC<RiskPageProps> = ({
                 step={5}
                 value={state.yield_shock}
                 onChange={(e) => updateState({ yield_shock: Number(e.target.value) })}
-                className="w-full accent-[#075dff]"
+                className="w-full accent-[var(--accent-primary)]"
               />
             </div>
 
             <div>
-              <div className="mb-1 flex items-center justify-between text-xs font-semibold text-[#183257]">
-                <span>FX return shock (USD vs CAD) · %</span>
-                <span className="text-[#075dff]">
-                  {state.fx_shock >= 0 ? `+${state.fx_shock.toFixed(1)}%` : `${state.fx_shock.toFixed(1)}%`}
+              <div className="mb-1 flex items-center justify-between text-xs font-semibold text-[var(--text-secondary)]">
+                <span>
+                  FX return shock (USD vs CAD) · <Var sym="R" sub="FX" />
+                </span>
+                <span className="tabular-nums text-[var(--text-accent)]">
+                  {state.fx_shock >= 0
+                    ? `+${state.fx_shock.toFixed(1)}%`
+                    : `${state.fx_shock.toFixed(1)}%`}
                 </span>
               </div>
               <input
@@ -139,39 +179,56 @@ export const RiskPage: React.FC<RiskPageProps> = ({
                 step={0.5}
                 value={state.fx_shock}
                 onChange={(e) => updateState({ fx_shock: Number(e.target.value) })}
-                className="w-full accent-[#075dff]"
+                className="w-full accent-[var(--accent-primary)]"
               />
             </div>
 
-            <p className="text-xs text-[#607492]">
-              Foreign-currency holdings compound exact local and unhedged FX shocks:{' '}
-              <span className="font-mono">
-                (1 + R_local)(1 + (1 − {state.hedge_ratio.toFixed(0)}%)·R_FX) − 1
-              </span>
-              . Bond local returns use the duration approximation. Adjust the FX forward hedge
-              ratio in International Finance.
-            </p>
+            <div className="rounded-[9px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
+              <div>
+                Foreign-currency holdings compound exact local and unhedged FX shocks:
+              </div>
+              <div className="mt-1 text-sm text-[var(--text-primary)]">
+                <M>
+                  <Var sym="R" sub="base" /> = (1 + <Var sym="R" sub="local" />)(1 + (1 −{' '}
+                  <Var sym="h" />)<Var sym="R" sub="FX" />) − 1
+                </M>
+                <span className="ml-2 text-xs text-[var(--text-muted)] tabular-nums">
+                  (<Var sym="h" /> = {state.hedge_ratio.toFixed(0)}%)
+                </span>
+              </div>
+              <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+                Bond local returns use the duration approximation. Adjust the FX forward hedge ratio{' '}
+                <Var sym="h" /> in International Finance.
+              </div>
+            </div>
 
             <button
               type="button"
               disabled={runningModule !== null}
               onClick={() => runModelAction('stress_test')}
-              className="min-h-[37px] rounded-[8px] border border-[#075dff] bg-[#075dff] px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-[#004bdb] disabled:opacity-50"
+              className="min-h-[37px] rounded-[8px] border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3.5 py-1.5 text-sm font-semibold text-[var(--text-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
             >
               {runningModule === 'stress_test' ? 'Simulating…' : 'Simulate shock'}
             </button>
 
             <ResultExpander moduleName="stress_test" result={results.stress_test} />
+            <PlainEnglishNote>
+              Think of this as a fire drill for your savings. Use the sliders to see what happens
+              tomorrow if stocks plunge, interest rates jump (which pushes bond prices down), or the
+              US dollar swings—and how your currency hedge changes the final impact.
+            </PlainEnglishNote>
           </div>
         </div>
 
         {/* Right column */}
-        <div className="space-y-4 rounded-[12px] border border-[#d4e1f6] bg-white p-4">
+        <div className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
           <div className="space-y-3">
-            <h3 className="text-[1.12rem] font-bold text-[#102447]">Rebalancing settings</h3>
+            <h3 className="text-[1.12rem] font-bold text-[var(--text-primary)]">
+              Rebalancing settings
+            </h3>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#183257]">
+              <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                 Rebalancing frequency
               </label>
               <select
@@ -181,7 +238,7 @@ export const RiskPage: React.FC<RiskPageProps> = ({
                     frequency: e.target.value as ClientState['frequency'],
                   })
                 }
-                className="h-9 w-full rounded-[7px] border border-[#d1dcef] bg-white px-2.5 text-sm text-[#193454]"
+                className="h-9 w-full rounded-[7px] border border-[var(--border-input)] bg-[var(--bg-input)] px-2.5 text-sm text-[var(--text-primary)]"
               >
                 {['Monthly', 'Quarterly', 'Semiannual', 'Annual', 'Trigger only'].map((f) => (
                   <option key={f} value={f}>
@@ -191,17 +248,17 @@ export const RiskPage: React.FC<RiskPageProps> = ({
               </select>
             </div>
 
-            <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-[#102447]">
+            <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
               <input
                 type="checkbox"
                 checked={state.after_shock}
                 onChange={(e) => updateState({ after_shock: e.target.checked })}
-                className="h-4 w-4 accent-[#075dff]"
+                className="h-4 w-4 accent-[var(--accent-primary)]"
               />
               <span>Review rebalancing after shock</span>
             </label>
 
-            <p className="text-xs text-[#607492]">
+            <p className="text-xs text-[var(--text-muted)]">
               A review may conclude HOLD. Simulation only; no automatic trading or background
               scheduler.
             </p>
@@ -210,7 +267,7 @@ export const RiskPage: React.FC<RiskPageProps> = ({
               type="button"
               disabled={runningModule !== null}
               onClick={() => runModelAction('rebalancing')}
-              className="min-h-[37px] rounded-[8px] border border-[#075dff] bg-[#075dff] px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-[#004bdb] disabled:opacity-50"
+              className="min-h-[37px] rounded-[8px] border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3.5 py-1.5 text-sm font-semibold text-[var(--text-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
             >
               {runningModule === 'rebalancing' ? 'Reviewing…' : 'Review rebalance'}
             </button>
@@ -232,11 +289,11 @@ export const RiskPage: React.FC<RiskPageProps> = ({
                 }}
               />
             ) : reb.status === 'infeasible' ? (
-              <div className="rounded-[9px] border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+              <div className="rounded-[9px] border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/50 px-3.5 py-2.5 text-xs font-medium text-amber-900 dark:text-amber-200">
                 {reb.message ?? 'The proposed rebalance failed its checks.'}
               </div>
             ) : (
-              <div className="rounded-[9px] border border-[#cde0ff] bg-[#edf4ff] px-3.5 py-2.5 text-xs text-[#102447]">
+              <div className="rounded-[9px] border border-[var(--border-info)] bg-[var(--bg-info)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]">
                 Run optimization and a shock scenario before reviewing the proposed trades.
               </div>
             )}
@@ -250,7 +307,7 @@ export const RiskPage: React.FC<RiskPageProps> = ({
                   }))}
                 />
                 {reb.post_rebalancing_checks_passed && (
-                  <div className="rounded-[9px] border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900">
+                  <div className="rounded-[9px] border border-emerald-300 dark:border-emerald-700/70 bg-emerald-50 dark:bg-emerald-950/50 px-3.5 py-2.5 text-xs font-medium text-emerald-900 dark:text-emerald-200">
                     Proposed post-rebalancing portfolio passed all checks. No trades executed.
                   </div>
                 )}
@@ -258,15 +315,29 @@ export const RiskPage: React.FC<RiskPageProps> = ({
             )}
 
             <ResultExpander moduleName="rebalancing" result={results.rebalancing} />
+            <PlainEnglishNote>
+              After a big market move, your careful mix of stocks and bonds can drift off course.
+              Rebalancing is like steering back into your lane—buying a bit of what dipped on sale
+              and trimming what grew too large—so your portfolio stays within your safety limits.
+              This only previews the trades; nothing is bought or sold automatically.
+            </PlainEnglishNote>
           </div>
 
-          <hr className="border-[#d4e1f6]" />
+          <hr className="border-[var(--border-hairline)]" />
 
           <div className="space-y-3">
-            <h3 className="text-[1.12rem] font-bold text-[#102447]">Before / after comparison</h3>
+            <h3 className="text-[1.12rem] font-bold text-[var(--text-primary)]">
+              Before / after comparison
+            </h3>
             {Array.isArray(comparison) && comparison.length > 0 ? (
               <DataTable
                 rows={comparison}
+                formatHeader={(c) => {
+                  if (c === 'annual_volatility') return <>Volatility (<Var sym="σ" />)</>;
+                  if (c === 'var') return <Var sym="VaR" italic={false} />;
+                  if (c === 'es') return <Var sym="ES" italic={false} />;
+                  return c.replace(/_/g, ' ');
+                }}
                 formatCell={(c, v) => {
                   if (v === null || v === undefined) return '—';
                   if (typeof v === 'boolean') return v ? 'True' : 'False';
@@ -286,11 +357,16 @@ export const RiskPage: React.FC<RiskPageProps> = ({
                 }}
               />
             ) : (
-              <div className="rounded-[9px] border border-[#cde0ff] bg-[#edf4ff] px-3.5 py-2.5 text-xs text-[#102447]">
+              <div className="rounded-[9px] border border-[var(--border-info)] bg-[var(--bg-info)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]">
                 Portfolio value, funding status and risk changes will appear after a connected stress
                 test.
               </div>
             )}
+            <PlainEnglishNote>
+              This scorecard compares your savings before the simulated crash, right after the
+              crash hits, and after rebalancing—showing at a glance whether your plan still meets
+              your financial goals and stays inside your comfort limits.
+            </PlainEnglishNote>
           </div>
         </div>
       </div>

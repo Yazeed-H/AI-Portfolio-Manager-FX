@@ -84,7 +84,9 @@ export function run(payload: WorkspacePayload): ModelResult {
     const spot = Number(marketData.usdcad_spot ?? usdcadPrices[usdcadPrices.length - 1]);
     const parity = analyzeParityAndCarry(spot, intl.cad_rf, intl.usd_rf, intl.uip_beta);
 
-    const tickers = payload.market.reviewed_tickers ?? [];
+    const tickers: string[] = Array.isArray(marketData.reviewed_tickers)
+      ? marketData.reviewed_tickers
+      : payload.market.reviewed_tickers ?? [];
     const assetCurrencies: Record<string, string> = marketData.asset_currencies ?? {};
     const optimization = payload.results?.optimization;
     const weightsMap: Record<string, number> = {};

@@ -86,10 +86,16 @@ async function fetchYahooChart(
     headers: { 'User-Agent': 'Mozilla/5.0' },
     signal: AbortSignal.timeout(30000),
   });
+  const rawText = await resp.text();
   if (!resp.ok) {
     throw new Error(`Yahoo returned HTTP ${resp.status} for ${symbol}.`);
   }
-  const json: any = await resp.json();
+  let json: any;
+  try {
+    json = JSON.parse(rawText);
+  } catch {
+    throw new Error(`Yahoo returned an unexpected non-JSON response for ${symbol}.`);
+  }
   const result = json?.chart?.result?.[0];
   if (!result) {
     const errDesc = json?.chart?.error?.description ?? 'No chart data returned';
@@ -158,12 +164,27 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
     const startObj = new Date(Date.UTC(now.getUTCFullYear() - 5, now.getUTCMonth(), now.getUTCDate()));
     const start = startObj.toISOString().slice(0, 10);
 
-    const symbols = Array.from(new Set([...tickers, 'SPY', '^GSPC']));
+    const benchmarkSymbols = ['SPY', '^GSPC'];
+    const allSymbolsToFetch = Array.from(new Set([...tickers, ...benchmarkSymbols]));
     const seriesMap = new Map<string, YahooSeries>();
+    const droppedReasons = new Map<string, string>();
+    const dropTicker = (ticker: string, reason: string) => {
+      if (!droppedReasons.has(ticker)) {
+        droppedReasons.set(ticker, reason);
+      }
+    };
+
     await Promise.all(
-      symbols.map(async (sym) => {
-        const s = await fetchYahooChart(sym, start, end);
-        seriesMap.set(sym, s);
+      allSymbolsToFetch.map(async (sym) => {
+        try {
+          const s = await fetchYahooChart(sym, start, end);
+          seriesMap.set(sym, s);
+        } catch (err: any) {
+          if (benchmarkSymbols.includes(sym)) {
+            throw err;
+          }
+          dropTicker(sym, err?.message ?? 'Missing Yahoo price history.');
+        }
       })
     );
 
@@ -172,59 +193,92 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
     const suppliedClasses = market.asset_classes ?? {};
     const aiYields = payload.results?.bond_yields?.observations ?? {};
     const bondObservations: Record<string, any> = {};
+    let keptTickers: string[] = [];
 
     for (const ticker of tickers) {
-      const s = seriesMap.get(ticker)!;
+      if (droppedReasons.has(ticker)) continue;
+      const s = seriesMap.get(ticker);
+      if (!s) {
+        dropTicker(ticker, 'Missing Yahoo price history.');
+        continue;
+      }
       const currency = s.meta.currency;
       if (!currency) {
-        throw new Error(`Yahoo did not identify ${ticker}'s price currency.`);
+        dropTicker(ticker, `Yahoo did not identify ${ticker}'s price currency.`);
+        continue;
       }
-      currencies[ticker] = currency;
-      const assetClass = classifyYahooAsset(
-        ticker,
-        s.meta,
-        suppliedClasses[ticker],
-        Boolean(aiYields[ticker])
-      );
-      classes[ticker] = assetClass;
+
+      let assetClass: 'Equity' | 'Bond';
+      try {
+        assetClass = classifyYahooAsset(
+          ticker,
+          s.meta,
+          suppliedClasses[ticker],
+          Boolean(aiYields[ticker])
+        );
+      } catch (err: any) {
+        dropTicker(ticker, err?.message ?? `Ambiguous Yahoo classification for ${ticker}.`);
+        continue;
+      }
+
       const qType = (s.meta.instrumentType ?? '').toUpperCase();
       if (assetClass === 'Bond' && qType !== 'ETF') {
-        throw new Error(`${ticker}: the Bond sleeve accepts bond ETFs only.`);
+        dropTicker(ticker, `${ticker}: the Bond sleeve accepts bond ETFs only.`);
+        continue;
       }
+
       if (assetClass === 'Bond') {
-        if (aiYields[ticker]) {
-          const item = aiYields[ticker];
-          bondObservations[ticker] = validateObservation(item, tickers, new Set([item.source_url]));
-        } else {
-          bondObservations[ticker] = await fetchBondYtm(ticker);
+        try {
+          if (aiYields[ticker]) {
+            const item = aiYields[ticker];
+            bondObservations[ticker] = validateObservation(item, tickers, new Set([item.source_url]));
+          } else {
+            bondObservations[ticker] = await fetchBondYtm(ticker);
+          }
+        } catch (err: any) {
+          dropTicker(ticker, err?.message ?? `Missing YTM for ${ticker}.`);
+          continue;
         }
       }
+
+      currencies[ticker] = currency;
+      classes[ticker] = assetClass;
+      keptTickers.push(ticker);
     }
 
-    // Collect common dates across all symbols
-    const allDateSets = symbols.map((sym) => seriesMap.get(sym)!.dates);
-    const commonDates = Array.from(allDateSets[0].keys())
-      .filter((d) => allDateSets.every((m) => m.has(d)))
-      .sort();
-
     // FX conversion if currency !== baseCurrency, plus always track USDCAD=X for international finance analytics
-    const distinctCurrencies = Array.from(new Set(Object.values(currencies)));
+    const distinctCurrencies = Array.from(
+      new Set([
+        'USD',
+        ...keptTickers.map((t) => currencies[t]).filter(Boolean),
+      ])
+    );
     const fxMaps = new Map<string, Map<string, number>>();
     let usdcadSeries: Map<string, number> | null = null;
 
-    await Promise.all([
-      ...distinctCurrencies
+    await Promise.all(
+      distinctCurrencies
         .filter((c) => c !== baseCurrency)
         .map(async (c) => {
           const fxSym = `${c}${baseCurrency}=X`;
-          const fxSeries = await fetchYahooChart(fxSym, start, end);
-          fxMaps.set(c, fxSeries.dates);
-          if (fxSym === 'USDCAD=X') usdcadSeries = fxSeries.dates;
-        }),
-      ...(distinctCurrencies.some((c) => c === 'USD') && baseCurrency !== 'CAD'
-        ? []
-        : []),
-    ]);
+          try {
+            const fxSeries = await fetchYahooChart(fxSym, start, end);
+            fxMaps.set(c, fxSeries.dates);
+            if (fxSym === 'USDCAD=X') usdcadSeries = fxSeries.dates;
+          } catch (err: any) {
+            if (c === 'USD') {
+              throw new Error(`Missing FX rate ${fxSym} required for benchmark conversion.`);
+            }
+            for (const t of keptTickers) {
+              if (currencies[t] === c) {
+                dropTicker(t, err?.message ?? `Missing FX conversion history (${fxSym}).`);
+              }
+            }
+          }
+        })
+    );
+
+    keptTickers = keptTickers.filter((t) => !droppedReasons.has(t));
 
     if (!usdcadSeries) {
       try {
@@ -245,6 +299,82 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
       return latest ? map.get(latest) : undefined;
     };
 
+    const spyDates = seriesMap.get('SPY')!.dates;
+    const gspcDates = seriesMap.get('^GSPC')!.dates;
+    const benchmarkDates = Array.from(spyDates.keys())
+      .filter((d) => {
+        if (!gspcDates.has(d)) return false;
+        if (baseCurrency !== 'USD') {
+          const usdFx = fxMaps.get('USD');
+          if (!usdFx || forwardFillLookup(usdFx, d) === undefined) return false;
+        }
+        return true;
+      })
+      .sort();
+
+    // Drop individual tickers with insufficient overlapping price or FX dates
+    const validDatesForTicker = new Map<string, Set<string>>();
+    for (const ticker of keptTickers) {
+      const tDates = seriesMap.get(ticker)!.dates;
+      const c = currencies[ticker];
+      const fxDates = c !== baseCurrency ? fxMaps.get(c) : undefined;
+      const matched = new Set<string>();
+      for (const d of benchmarkDates) {
+        const p = tDates.get(d);
+        if (typeof p !== 'number' || !Number.isFinite(p) || p <= 0) continue;
+        if (c !== baseCurrency) {
+          if (!fxDates) continue;
+          const fxRate = forwardFillLookup(fxDates, d);
+          if (typeof fxRate !== 'number' || !Number.isFinite(fxRate) || fxRate <= 0) continue;
+        }
+        matched.add(d);
+      }
+      if (matched.size < 4) {
+        dropTicker(ticker, `Insufficient aligned price/FX history (${matched.size} overlapping dates).`);
+      } else {
+        validDatesForTicker.set(ticker, matched);
+      }
+    }
+    keptTickers = keptTickers.filter((t) => !droppedReasons.has(t));
+
+    // If combining tickers reduces joint commonDates below 4 (e.g., mismatched lifespans), drop shortest-overlap ticker iteratively
+    let commonDates = benchmarkDates.filter((d) =>
+      keptTickers.every((t) => validDatesForTicker.get(t)!.has(d))
+    );
+    while (commonDates.length < 4 && keptTickers.length > 0) {
+      let worstIdx = 0;
+      let worstOverlap = Infinity;
+      for (let i = 0; i < keptTickers.length; i++) {
+        const overlap = validDatesForTicker.get(keptTickers[i])!.size;
+        if (overlap < worstOverlap) {
+          worstOverlap = overlap;
+          worstIdx = i;
+        }
+      }
+      const [removed] = keptTickers.splice(worstIdx, 1);
+      dropTicker(removed, 'Insufficient overlapping trading dates with the remaining portfolio tickers.');
+      commonDates = benchmarkDates.filter((d) =>
+        keptTickers.every((t) => validDatesForTicker.get(t)!.has(d))
+      );
+    }
+
+    const droppedList = tickers
+      .filter((t) => droppedReasons.has(t))
+      .map((t) => ({ ticker: t, reason: droppedReasons.get(t)! }));
+
+    if (keptTickers.length === 0) {
+      const detail = droppedList.map((d) => `${d.ticker} (${d.reason})`).join('; ');
+      throw new Error(`No valid tickers remained after dropping incomplete/missing data: ${detail}`);
+    }
+
+    const finalSymbols = Array.from(new Set([...keptTickers, ...benchmarkSymbols]));
+    const filteredClasses: Record<string, string> = {};
+    const filteredCurrencies: Record<string, string> = { SPY: 'USD', '^GSPC': 'USD' };
+    for (const t of keptTickers) {
+      filteredClasses[t] = classes[t];
+      filteredCurrencies[t] = currencies[t];
+    }
+
     const adjustedClose: Array<Record<string, any>> = [];
     const localAdjustedClose: Array<Record<string, any>> = [];
     const fxSeriesRows: Array<{ date: string; usdcad: number }> = [];
@@ -253,11 +383,11 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
       const row: Record<string, any> = { date };
       const localRow: Record<string, any> = { date };
       let valid = true;
-      for (const sym of symbols) {
+      for (const sym of finalSymbols) {
         const localPrice = seriesMap.get(sym)!.dates.get(date)!;
         localRow[sym] = localPrice;
         let price = localPrice;
-        const c = currencies[sym];
+        const c = filteredCurrencies[sym];
         if (c !== baseCurrency) {
           const fxDates = fxMaps.get(c)!;
           const fxRate = forwardFillLookup(fxDates, date);
@@ -326,6 +456,11 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
         ? `DGS30 is used as the project cash-rate proxy in ${baseCurrency}; it is a US Treasury yield, not a downloaded local-currency risk-free yield.`
         : 'DGS30 is the project risk-free rate proxy; a traded 30-year bond is not modeled as zero-volatility cash.';
 
+    const message =
+      droppedList.length > 0
+        ? `Dropped ${droppedList.map((d) => `${d.ticker} (${d.reason})`).join('; ')}. Kept ${keptTickers.length} ticker(s): ${keptTickers.join(', ')}.`
+        : 'Yahoo prices, FRED DGS30 rates and any selected bond YTMs are ready for return estimation.';
+
     return {
       status: 'ok',
       source: 'Yahoo Finance via HTTP chart API',
@@ -336,8 +471,10 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
       risk_free_as_of_date: lastFredDate,
       risk_free_observation_currency: 'USD',
       risk_free_proxy_assumption: proxyNote,
-      asset_classes: classes,
-      asset_currencies: currencies,
+      reviewed_tickers: keptTickers,
+      dropped_tickers: droppedList,
+      asset_classes: filteredClasses,
+      asset_currencies: filteredCurrencies,
       usdcad_spot: fxSeriesRows.length > 0 ? fxSeriesRows[fxSeriesRows.length - 1].usdcad : null,
       bond_assumed_maturities: market.bond_assumed_maturities ?? {},
       bond_ytm: Object.fromEntries(Object.entries(bondObservations).map(([t, v]) => [t, v.ytm])),
@@ -348,7 +485,7 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
       risk_free_rates: riskFreeRates,
       as_of_date: lastPriceDate,
       observations: adjustedClose.length,
-      message: 'Yahoo prices, FRED DGS30 rates and any selected bond YTMs are ready for return estimation.',
+      message,
     };
   } catch (err: any) {
     return {

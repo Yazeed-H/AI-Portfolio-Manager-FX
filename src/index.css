@@ -1,10 +1,134 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
-:root {
-  --primary-color: #075dff;
-  --text-color: #102447;
-  --background-color: #f5f8ff;
-  --secondary-background-color: #edf4ff;
+:root,
+html[data-theme="daylight"] {
+  --bg-canvas: #f5f8ff;
+  --bg-surface: #ffffff;
+  --bg-subtle: #edf4ff;
+  --bg-input: #ffffff;
+  --bg-info: #edf4ff;
+  --bg-hover: #f5f8ff;
+
+  --border-hairline: #d4e1f6;
+  --border-input: #d1dcef;
+  --border-info: #cde0ff;
+  --border-button: #b7ccef;
+  --border-row: #e6eefb;
+
+  --text-heading: #0b2148;
+  --text-primary: #102447;
+  --text-secondary: #183257;
+  --text-muted: #556b8a;
+  --text-accent: #075dff;
+  --text-on-accent: #ffffff;
+
+  --accent-primary: #075dff;
+  --accent-hover: #004bdb;
+  --accent-soft: #dceaff;
+
+  --positive: #0d7a57;
+  --negative: #c92a2a;
+
+  --sidebar-from: #102c59;
+  --sidebar-to: #061a3d;
+  --sidebar-border: #385078;
+  --sidebar-text: #f5f8ff;
+  --sidebar-muted: #c5d4ed;
+
+  --metric-from: #ffffff;
+  --metric-to: #f1f6ff;
+
+  --chart-grid: #e6eefb;
+  --chart-stroke: #ffffff;
+  --chart-positive: #0ca678;
+  --chart-negative: #d9480f;
+}
+
+html[data-theme="obsidian"] {
+  --bg-canvas: #0b111e;
+  --bg-surface: #121b2d;
+  --bg-subtle: #182338;
+  --bg-input: #0e1625;
+  --bg-info: #162238;
+  --bg-hover: #1d2a44;
+
+  --border-hairline: #24334d;
+  --border-input: #2c3e5e;
+  --border-info: #2c436b;
+  --border-button: #334b74;
+  --border-row: #1d2b44;
+
+  --text-heading: #f3f7ff;
+  --text-primary: #e5edf9;
+  --text-secondary: #c9d8ef;
+  --text-muted: #93a7c6;
+  --text-accent: #5b9bff;
+  --text-on-accent: #ffffff;
+
+  --accent-primary: #256dff;
+  --accent-hover: #3b7dff;
+  --accent-soft: #1b2f52;
+
+  --positive: #34d399;
+  --negative: #f87171;
+
+  --sidebar-from: #09101c;
+  --sidebar-to: #050a14;
+  --sidebar-border: #20304b;
+  --sidebar-text: #eef3fc;
+  --sidebar-muted: #9fb4d4;
+
+  --metric-from: #141e32;
+  --metric-to: #10192b;
+
+  --chart-grid: #1e2d47;
+  --chart-stroke: #121b2d;
+  --chart-positive: #10b981;
+  --chart-negative: #f97316;
+}
+
+html[data-theme="parchment"] {
+  --bg-canvas: #faf7f0;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f2ece1;
+  --bg-input: #ffffff;
+  --bg-info: #eff3ef;
+  --bg-hover: #f5f0e6;
+
+  --border-hairline: #ddd3c2;
+  --border-input: #cfc3ae;
+  --border-info: #c5d4cb;
+  --border-button: #b8c9bf;
+  --border-row: #ebe3d5;
+
+  --text-heading: #16201d;
+  --text-primary: #1e2925;
+  --text-secondary: #2e3b36;
+  --text-muted: #5d6662;
+  --text-accent: #0f6a5c;
+  --text-on-accent: #ffffff;
+
+  --accent-primary: #0f6a5c;
+  --accent-hover: #0a5247;
+  --accent-soft: #e2eee9;
+
+  --positive: #0f6a5c;
+  --negative: #b93829;
+
+  --sidebar-from: #162923;
+  --sidebar-to: #0d1a16;
+  --sidebar-border: #2e4a41;
+  --sidebar-text: #f6f4ee;
+  --sidebar-muted: #bfd0c9;
+
+  --metric-from: #ffffff;
+  --metric-to: #f5f1e7;
+
+  --chart-grid: #e7dfd0;
+  --chart-stroke: #ffffff;
+  --chart-positive: #0f6a5c;
+  --chart-negative: #c44536;
 }
 
 html {
@@ -12,18 +136,37 @@ html {
 }
 
 body {
-  background: #f5f8ff;
-  color: #102447;
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
   margin: 0;
+  transition: background-color 180ms cubic-bezier(0.16, 1, 0.3, 1), color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
+  text-wrap: balance;
+}
+
+.font-mono, code, pre {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.math-expr {
+  font-family: 'STIX Two Text', 'Cambria Math', Georgia, serif;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
 .universal-sidebar {
-  background: linear-gradient(155deg, #102c59 0%, #061a3d 100%);
+  background: linear-gradient(160deg, var(--sidebar-from) 0%, var(--sidebar-to) 100%);
 }
 
 .universal-metric {
-  background: linear-gradient(135deg, #ffffff, #f1f6ff);
-  border: 1px solid #d4e1f6;
+  background: linear-gradient(135deg, var(--metric-from), var(--metric-to));
+  border: 1px solid var(--border-hairline);
   border-radius: 10px;
 }
