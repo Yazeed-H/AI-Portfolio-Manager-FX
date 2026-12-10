@@ -6,6 +6,11 @@ export const TRADING_DAYS = 252;
 export const SHORT_ALPHA_THRESHOLD = -0.025;
 export const TOLERANCE = 1e-7;
 
+export function getShortAlphaThreshold(payload?: WorkspacePayload): number {
+  const raw = payload?.risk?.short_alpha_threshold;
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : SHORT_ALPHA_THRESHOLD;
+}
+
 // Acklam's inverse normal CDF approximation (error < 1.15e-9)
 export function normInvCdf(p: number): number {
   if (p <= 0 || p >= 1) throw new Error('Probability must be in (0, 1).');
@@ -191,12 +196,16 @@ export function evaluatePortfolio(
         throw new Error(`Ticker ${ticker} does not match return_risk estimates.`);
       }
       weightsMap[ticker] = w;
-      if (assetClass === 'Bond' && w < -TOLERANCE) {
+      if (
+        (assetClass === 'Bond' || assetClass === 'Commodity' || assetClass === 'Alternative') &&
+        w < -TOLERANCE
+      ) {
         bondOk = false;
       }
       if (w < -TOLERANCE) {
         const est = estimates[ticker];
-        if (!allowShort || assetClass !== 'Equity' || !(est.expected_alpha < SHORT_ALPHA_THRESHOLD)) {
+        const shortAlphaLimit = getShortAlphaThreshold(payload);
+        if (!allowShort || assetClass !== 'Equity' || !(est.expected_alpha < shortAlphaLimit)) {
           shortOk = false;
         }
       }

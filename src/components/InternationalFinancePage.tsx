@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { analyzeCurrencyRisk, analyzeParityAndCarry } from '../lib/intlMath';
 import type { ClientState, ModelName, ModelResult } from '../models/types';
 import { Expect, Frac, M, Var } from './MathText';
+import { NumericInput } from './NumericInput';
 import { DataTable, Expander, MetricCard, PlainEnglishNote, ResultExpander } from './ResultExpander';
+import { ZoomableSvg } from './ZoomableSvg';
 
 interface InternationalFinancePageProps {
   state: ClientState;
@@ -85,12 +87,7 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
   const [rho, setRho] = useState(-0.5);
   const [expLocalPct, setExpLocalPct] = useState(5.0);
   const [spotRate, setSpotRate] = useState(1.4);
-
-  const [recProb, setRecProb] = useState(50);
-  const [recLocal, setRecLocal] = useState(-20);
-  const [recFx, setRecFx] = useState(10);
-  const [expLocalState, setExpLocalState] = useState(30);
-  const [expFxState, setExpFxState] = useState(-10);
+  const [hoveredDot, setHoveredDot] = useState<{ label: string; hPct: number; volPct: number; color: string } | null>(null);
 
   useEffect(() => {
     if (intlResult?.status === 'ok' && intlResult.portfolio_analysis) {
@@ -124,26 +121,6 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
     effectiveAversion: effAversion,
   });
 
-  const pRec = Math.min(1, Math.max(0, recProb / 100));
-  const pExp = 1 - pRec;
-  const rRecLocal = recLocal / 100;
-  const rRecFx = recFx / 100;
-  const rExpLocal = expLocalState / 100;
-  const rExpFx = expFxState / 100;
-
-  const rRecCad = (1 + rRecLocal) * (1 + rRecFx) - 1;
-  const rExpCad = (1 + rExpLocal) * (1 + rExpFx) - 1;
-  const meanLocal2 = pRec * rRecLocal + pExp * rExpLocal;
-  const meanFx2 = pRec * rRecFx + pExp * rExpFx;
-  const meanCad2 = pRec * rRecCad + pExp * rExpCad;
-  const varLocal2 =
-    pRec * Math.pow(rRecLocal - meanLocal2, 2) + pExp * Math.pow(rExpLocal - meanLocal2, 2);
-  const varCad2 =
-    pRec * Math.pow(rRecCad - meanCad2, 2) + pExp * Math.pow(rExpCad - meanCad2, 2);
-  const cov2 =
-    pRec * (rRecLocal - meanLocal2) * (rRecFx - meanFx2) +
-    pExp * (rExpLocal - meanLocal2) * (rExpFx - meanFx2);
-
   // SVG Chart A: Volatility vs Correlation
   const chartA = (() => {
     const W = 440;
@@ -153,7 +130,7 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
     const ih = H - pad.t - pad.b;
 
     const rhos: number[] = [];
-    for (let i = -20; i <= 20; i++) rhos.push(i / 20);
+    for (let i = -40; i <= 40; i++) rhos.push(i / 40);
     const vols = rhos.map((r) => {
       const v = Math.max(
         0,
@@ -170,103 +147,134 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
     const yPos = (v: number) => pad.t + (1 - (v - minY) / Math.max(1, maxY - minY)) * ih;
 
     const pathD = rhos
-      .map((r, i) => `${i === 0 ? 'M' : 'L'} ${xPos(r).toFixed(1)} ${yPos(vols[i]).toFixed(1)}`)
+      .map((r, i) => `${i === 0 ? 'M' : 'L'} ${xPos(r).toFixed(2)} ${yPos(vols[i]).toFixed(2)}`)
       .join(' ');
 
     const curVol = analysis.volUnhedged * 100;
     const thresholdValid = analysis.rhoBeatFull >= -1 && analysis.rhoBeatFull <= 1;
 
     return (
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full">
-        {[-1, -0.5, 0, 0.5, 1].map((tick) => (
-          <g key={tick}>
-            <line
-              x1={xPos(tick)}
-              y1={pad.t}
-              x2={xPos(tick)}
-              y2={H - pad.b}
-              stroke="var(--chart-grid)"
-              strokeWidth={1}
-            />
-            <text
-              x={xPos(tick)}
-              y={H - 15}
-              textAnchor="middle"
-              fill="var(--text-muted)"
-              className="text-[10px]"
-            >
-              {tick.toFixed(1)}
-            </text>
-          </g>
-        ))}
-        {[minY, (minY + maxY) / 2, maxY].map((yv, idx) => (
-          <g key={idx}>
-            <line
-              x1={pad.l}
-              y1={yPos(yv)}
-              x2={W - pad.r}
-              y2={yPos(yv)}
-              stroke="var(--chart-grid)"
-              strokeWidth={1}
-            />
-            <text
-              x={pad.l - 6}
-              y={yPos(yv) + 3}
-              textAnchor="end"
-              fill="var(--text-muted)"
-              className="text-[10px]"
-            >
-              {yv.toFixed(0)}%
-            </text>
-          </g>
-        ))}
+      <ZoomableSvg width={W} height={H}>
+        {({ zoom }) => {
+          const dotR = 5 / Math.pow(zoom, 0.45);
+          const fontScale = 1 / Math.pow(zoom, 0.35);
+          return (
+            <>
+              {[-1, -0.5, 0, 0.5, 1].map((tick) => (
+                <g key={tick}>
+                  <line
+                    x1={xPos(tick)}
+                    y1={pad.t}
+                    x2={xPos(tick)}
+                    y2={H - pad.b}
+                    stroke="var(--chart-grid)"
+                    strokeWidth={1}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <text
+                    x={xPos(tick)}
+                    y={H - 15}
+                    textAnchor="middle"
+                    fill="var(--text-muted)"
+                    fontSize={10 * fontScale}
+                  >
+                    {tick.toFixed(1)}
+                  </text>
+                </g>
+              ))}
+              {[minY, (minY + maxY) / 2, maxY].map((yv, idx) => (
+                <g key={idx}>
+                  <line
+                    x1={pad.l}
+                    y1={yPos(yv)}
+                    x2={W - pad.r}
+                    y2={yPos(yv)}
+                    stroke="var(--chart-grid)"
+                    strokeWidth={1}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <text
+                    x={pad.l - 6}
+                    y={yPos(yv) + 3 * fontScale}
+                    textAnchor="end"
+                    fill="var(--text-muted)"
+                    fontSize={10 * fontScale}
+                  >
+                    {yv.toFixed(0)}%
+                  </text>
+                </g>
+              ))}
 
-        <line
-          x1={pad.l}
-          y1={yPos(fullHedgePct)}
-          x2={W - pad.r}
-          y2={yPos(fullHedgePct)}
-          stroke="var(--text-muted)"
-          strokeDasharray="5 4"
-          strokeWidth={1.5}
-        />
+              <line
+                x1={pad.l}
+                y1={yPos(fullHedgePct)}
+                x2={W - pad.r}
+                y2={yPos(fullHedgePct)}
+                stroke="var(--text-muted)"
+                strokeDasharray="5 4"
+                strokeWidth={1.5}
+                vectorEffect="non-scaling-stroke"
+              />
 
-        {thresholdValid && (
-          <line
-            x1={xPos(analysis.rhoBeatFull)}
-            y1={pad.t}
-            x2={xPos(analysis.rhoBeatFull)}
-            y2={H - pad.b}
-            stroke="var(--chart-positive)"
-            strokeDasharray="3 3"
-            strokeWidth={1.2}
-          />
-        )}
+              {thresholdValid && (
+                <>
+                  <line
+                    x1={xPos(analysis.rhoBeatFull)}
+                    y1={pad.t}
+                    x2={xPos(analysis.rhoBeatFull)}
+                    y2={H - pad.b}
+                    stroke="#10b981"
+                    strokeDasharray="3 3"
+                    strokeWidth={1.4}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <circle
+                    cx={xPos(analysis.rhoBeatFull)}
+                    cy={yPos(fullHedgePct)}
+                    r={dotR * 0.9}
+                    fill="#10b981"
+                    stroke="var(--chart-stroke)"
+                    strokeWidth={1.5}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </>
+              )}
 
-        <path d={pathD} fill="none" stroke="var(--accent-primary)" strokeWidth={2.5} />
+              <path
+                d={pathD}
+                fill="none"
+                stroke="var(--accent-primary)"
+                strokeWidth={2.5}
+                vectorEffect="non-scaling-stroke"
+              />
 
-        <circle
-          cx={xPos(rho)}
-          cy={yPos(curVol)}
-          r={5}
-          fill="var(--accent-primary)"
-          stroke="var(--chart-stroke)"
-          strokeWidth={2}
-        />
+              <circle
+                cx={xPos(rho)}
+                cy={yPos(curVol)}
+                r={dotR}
+                fill="#f59e0b"
+                stroke="var(--chart-stroke)"
+                strokeWidth={2}
+                vectorEffect="non-scaling-stroke"
+              />
 
-        <text
-          x={W / 2}
-          y={H - 2}
-          textAnchor="middle"
-          fill="var(--text-secondary)"
-          className="text-[10.5px] font-semibold"
-        >
-          Correlation ρ(R<tspan dy="2.5" fontSize="7.5">Local</tspan>
-          <tspan dy="-2.5">, R</tspan>
-          <tspan dy="2.5" fontSize="7.5">FX</tspan>
-          <tspan dy="-2.5">)</tspan>
-        </text>
-      </svg>
+              <text
+                x={W / 2}
+                y={H - 2}
+                textAnchor="middle"
+                fill="var(--text-secondary)"
+                fontSize={10.5 * fontScale}
+                fontWeight={600}
+              >
+                Correlation ρ(R<tspan dy="2.5" fontSize={7.5 * fontScale}>Local</tspan>
+                <tspan dy="-2.5">, R</tspan>
+                <tspan dy="2.5" fontSize={7.5 * fontScale}>FX</tspan>
+                <tspan dy="-2.5">)</tspan>
+              </text>
+            </>
+          );
+        }}
+      </ZoomableSvg>
     );
   })();
 
@@ -279,7 +287,7 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
     const ih = H - pad.t - pad.b;
 
     const hs: number[] = [];
-    for (let i = 0; i <= 20; i++) hs.push(i / 20);
+    for (let i = 0; i <= 80; i++) hs.push(i / 80);
     const vols = hs.map((h) => Math.sqrt(analysis.varianceAt(h)) * 100);
     const minY = Math.max(0, Math.floor(Math.min(...vols) - 1.5));
     const maxY = Math.ceil(Math.max(...vols) + 1.5);
@@ -287,85 +295,183 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
     const yPos = (v: number) => pad.t + (1 - (v - minY) / Math.max(1, maxY - minY)) * ih;
 
     const pathD = hs
-      .map((h, i) => `${i === 0 ? 'M' : 'L'} ${xPos(h).toFixed(1)} ${yPos(vols[i]).toFixed(1)}`)
+      .map((h, i) => `${i === 0 ? 'M' : 'L'} ${xPos(h).toFixed(2)} ${yPos(vols[i]).toFixed(2)}`)
       .join(' ');
 
+    const dots = [
+      {
+        key: 'unhedged',
+        label: 'Unhedged (0%)',
+        h: 0,
+        volPct: analysis.volUnhedged * 100,
+        color: '#f59e0b',
+        radiusScale: 0.95,
+      },
+      {
+        key: 'full_hedge',
+        label: 'Full hedge (100%)',
+        h: 1,
+        volPct: analysis.volFullHedge * 100,
+        color: '#ef4444',
+        radiusScale: 0.95,
+      },
+      {
+        key: 'h_mv',
+        label: 'Min-Var h*MV',
+        h: analysis.hStarMv,
+        volPct: analysis.volAtOptimalMv * 100,
+        color: '#10b981',
+        radiusScale: 1.05,
+      },
+      {
+        key: 'h_mean_var',
+        label: 'Mean-Var h*',
+        h: analysis.hStarMeanVar,
+        volPct: analysis.volAtOptimalMeanVar * 100,
+        color: '#8b5cf6',
+        radiusScale: 0.95,
+      },
+      {
+        key: 'current',
+        label: 'Active hedge h',
+        h: Math.min(1, Math.max(0, state.hedge_ratio / 100)),
+        volPct: analysis.volAtH * 100,
+        color: '#0284c7',
+        radiusScale: 0.85,
+        isCurrent: true,
+      },
+    ];
+
     return (
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full">
-        {[0, 0.25, 0.5, 0.75, 1].map((tick) => (
-          <g key={tick}>
-            <line
-              x1={xPos(tick)}
-              y1={pad.t}
-              x2={xPos(tick)}
-              y2={H - pad.b}
-              stroke="var(--chart-grid)"
-              strokeWidth={1}
+      <div className="space-y-1">
+        <ZoomableSvg width={W} height={H}>
+          {({ zoom }) => {
+            const dotR = 5 / Math.pow(zoom, 0.45);
+            const fontScale = 1 / Math.pow(zoom, 0.35);
+            return (
+              <>
+                {[0, 0.25, 0.5, 0.75, 1].map((tick) => (
+                  <g key={tick}>
+                    <line
+                      x1={xPos(tick)}
+                      y1={pad.t}
+                      x2={xPos(tick)}
+                      y2={H - pad.b}
+                      stroke="var(--chart-grid)"
+                      strokeWidth={1}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <text
+                      x={xPos(tick)}
+                      y={H - 15}
+                      textAnchor="middle"
+                      fill="var(--text-muted)"
+                      fontSize={10 * fontScale}
+                    >
+                      {(tick * 100).toFixed(0)}%
+                    </text>
+                  </g>
+                ))}
+                {[minY, (minY + maxY) / 2, maxY].map((yv, idx) => (
+                  <g key={idx}>
+                    <line
+                      x1={pad.l}
+                      y1={yPos(yv)}
+                      x2={W - pad.r}
+                      y2={yPos(yv)}
+                      stroke="var(--chart-grid)"
+                      strokeWidth={1}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <text
+                      x={pad.l - 6}
+                      y={yPos(yv) + 3 * fontScale}
+                      textAnchor="end"
+                      fill="var(--text-muted)"
+                      fontSize={10 * fontScale}
+                    >
+                      {yv.toFixed(1)}%
+                    </text>
+                  </g>
+                ))}
+
+                <path
+                  d={pathD}
+                  fill="none"
+                  stroke="var(--accent-primary)"
+                  strokeWidth={2.5}
+                  vectorEffect="non-scaling-stroke"
+                />
+
+                {dots.map((d) => {
+                  const cx = xPos(d.h);
+                  const cy = yPos(d.volPct);
+                  const r = dotR * d.radiusScale;
+                  return (
+                    <g
+                      key={d.key}
+                      onMouseEnter={() =>
+                        setHoveredDot({
+                          label: d.label,
+                          hPct: d.h * 100,
+                          volPct: d.volPct,
+                          color: d.color,
+                        })
+                      }
+                      onMouseLeave={() => setHoveredDot(null)}
+                      className="cursor-pointer"
+                    >
+                      {d.isCurrent && (
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={dotR * 1.45}
+                          fill="none"
+                          stroke={d.color}
+                          strokeWidth={1.75}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      )}
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={r}
+                        fill={d.color}
+                        stroke="var(--chart-stroke)"
+                        strokeWidth={1.8}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    </g>
+                  );
+                })}
+
+                <text
+                  x={W / 2}
+                  y={H - 2}
+                  textAnchor="middle"
+                  fill="var(--text-secondary)"
+                  fontSize={10.5 * fontScale}
+                  fontWeight={600}
+                >
+                  Forward Hedge Ratio <tspan fontStyle="italic">h</tspan> (%)
+                </text>
+              </>
+            );
+          }}
+        </ZoomableSvg>
+        {hoveredDot && (
+          <div className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+            <span
+              className="inline-block h-2.5 w-2.5 rounded-full"
+              style={{ backgroundColor: hoveredDot.color }}
             />
-            <text
-              x={xPos(tick)}
-              y={H - 15}
-              textAnchor="middle"
-              fill="var(--text-muted)"
-              className="text-[10px]"
-            >
-              {(tick * 100).toFixed(0)}%
-            </text>
-          </g>
-        ))}
-        {[minY, (minY + maxY) / 2, maxY].map((yv, idx) => (
-          <g key={idx}>
-            <line
-              x1={pad.l}
-              y1={yPos(yv)}
-              x2={W - pad.r}
-              y2={yPos(yv)}
-              stroke="var(--chart-grid)"
-              strokeWidth={1}
-            />
-            <text
-              x={pad.l - 6}
-              y={yPos(yv) + 3}
-              textAnchor="end"
-              fill="var(--text-muted)"
-              className="text-[10px]"
-            >
-              {yv.toFixed(1)}%
-            </text>
-          </g>
-        ))}
-
-        <path d={pathD} fill="none" stroke="var(--accent-primary)" strokeWidth={2.5} />
-
-        <circle
-          cx={xPos(analysis.hStarMv)}
-          cy={yPos(analysis.volAtOptimalMv * 100)}
-          r={5}
-          fill="var(--chart-positive)"
-          stroke="var(--chart-stroke)"
-          strokeWidth={2}
-        />
-
-        <circle
-          cx={xPos(state.hedge_ratio / 100)}
-          cy={yPos(analysis.volAtH * 100)}
-          r={5}
-          fill="var(--accent-primary)"
-          stroke="var(--chart-stroke)"
-          strokeWidth={2}
-        />
-
-        <text
-          x={W / 2}
-          y={H - 2}
-          textAnchor="middle"
-          fill="var(--text-secondary)"
-          className="text-[10.5px] font-semibold"
-        >
-          Forward Hedge Ratio{' '}
-          <tspan fontStyle="italic">h</tspan> (%)
-        </text>
-      </svg>
+            <strong>{hoveredDot.label}:</strong>
+            <span className="tabular-nums">
+              h = {hoveredDot.hPct.toFixed(1)}%, volatility = {hoveredDot.volPct.toFixed(2)}%
+            </span>
+          </div>
+        )}
+      </div>
     );
   })();
 
@@ -389,7 +495,7 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
               Empirical Portfolio Currency Analysis
             </h3>
             <p className="text-xs text-[var(--text-muted)]">
-              Uses downloaded Yahoo Finance local-currency prices,{' '}
+              Runs automatically using downloaded Yahoo Finance local-currency prices,{' '}
               <span className="font-mono">USDCAD=X</span> FX history, portfolio weights, and
               age-adjusted risk aversion (<Var sym="A" sub="eff" /> ={' '}
               <span className="tabular-nums font-semibold">{effAversion.toFixed(2)}</span>).
@@ -403,7 +509,7 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
                 onClick={() => runModelAction('market_data')}
                 className="min-h-[37px] rounded-[8px] border border-[var(--border-button)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-sm font-semibold text-[var(--text-accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
               >
-                {runningModule === 'market_data' ? 'Downloading…' : 'Download market data'}
+                {runningModule === 'market_data' ? 'Downloading…' : 'Download market data (Auto)'}
               </button>
             )}
             <button
@@ -413,8 +519,10 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
               className="min-h-[37px] rounded-[8px] border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3.5 py-1.5 text-sm font-semibold text-[var(--text-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
             >
               {runningModule === 'international_finance'
-                ? 'Analyzing…'
-                : 'Analyze portfolio FX & natural hedge'}
+                ? 'Analyzing FX & natural hedge…'
+                : intlResult?.status === 'ok'
+                ? 'FX & natural hedge · Auto (Refresh)'
+                : 'Analyze portfolio FX & natural hedge (Auto)'}
             </button>
           </div>
         </div>
@@ -639,7 +747,7 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
               }}
               className="rounded-[7px] border border-[var(--border-button)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--text-accent)] hover:bg-[var(--bg-hover)] whitespace-nowrap"
             >
-              Load Econ 9503 preset
+              Reset to example
             </button>
           </div>
 
@@ -861,11 +969,11 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
         {/* Charts A & B */}
         <div className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
           <div>
-            <div className="mb-1 flex items-center justify-between gap-2">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-sm font-bold text-[var(--text-primary)]">
                 Unhedged Base Volatility vs Correlation <Var sym="ρ" />
               </h4>
-              <div className="flex gap-3 text-[11px] text-[var(--text-muted)] whitespace-nowrap">
+              <div className="flex flex-wrap gap-3 text-[11px] text-[var(--text-muted)] whitespace-nowrap">
                 <span className="flex items-center gap-1">
                   <span
                     className="inline-block h-2 w-3"
@@ -877,6 +985,20 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
                   <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-[var(--text-muted)]" />{' '}
                   Full hedge
                 </span>
+                <span className="flex items-center gap-1">
+                  <span
+                    className="inline-block h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: '#f59e0b' }}
+                  />{' '}
+                  Current <Var sym="ρ" />
+                </span>
+                <span className="flex items-center gap-1">
+                  <span
+                    className="inline-block h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: '#10b981' }}
+                  />{' '}
+                  Threshold <Var sym="ρ" sub="beat" />
+                </span>
               </div>
             </div>
             {chartA}
@@ -885,26 +1007,48 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
           <hr className="border-[var(--border-hairline)]" />
 
           <div>
-            <div className="mb-1 flex items-center justify-between gap-2">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-sm font-bold text-[var(--text-primary)]">
                 Portfolio Volatility vs Hedge Ratio <Var sym="h" />
               </h4>
-              <div className="flex gap-3 text-[11px] text-[var(--text-muted)] whitespace-nowrap">
+              <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)] whitespace-nowrap">
                 <span className="flex items-center gap-1">
                   <span
                     className="inline-block h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: 'var(--chart-positive)' }}
+                    style={{ backgroundColor: '#f59e0b' }}
                   />{' '}
-                  <Var sym="h" sub="MV" sup="∗" /> (
-                  <span className="tabular-nums">{(analysis.hStarMv * 100).toFixed(0)}%</span>)
+                  Unhedged (0%)
                 </span>
                 <span className="flex items-center gap-1">
                   <span
                     className="inline-block h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: 'var(--accent-primary)' }}
+                    style={{ backgroundColor: '#10b981' }}
                   />{' '}
-                  Current (
-                  <span className="tabular-nums">{state.hedge_ratio.toFixed(0)}%</span>)
+                  <Var sym="h" sub="MV" sup="∗" /> (
+                  <span className="tabular-nums">{(analysis.hStarMv * 100).toFixed(1)}%</span>)
+                </span>
+                <span className="flex items-center gap-1">
+                  <span
+                    className="inline-block h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: '#8b5cf6' }}
+                  />{' '}
+                  <Var sym="h" sup="∗" /> (
+                  <span className="tabular-nums">{(analysis.hStarMeanVar * 100).toFixed(1)}%</span>)
+                </span>
+                <span className="flex items-center gap-1">
+                  <span
+                    className="inline-block h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: '#ef4444' }}
+                  />{' '}
+                  Full (100%)
+                </span>
+                <span className="flex items-center gap-1">
+                  <span
+                    className="inline-block h-2.5 w-2.5 rounded-full ring-2 ring-[#0284c7]/40"
+                    style={{ backgroundColor: '#0284c7' }}
+                  />{' '}
+                  Active (
+                  <span className="tabular-nums">{state.hedge_ratio.toFixed(1)}%</span>)
                 </span>
               </div>
             </div>
@@ -920,8 +1064,8 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
         </div>
       </div>
 
-      {/* CIP / UIP / Carry Trade & Two-State Natural Hedge Simulator */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {/* CIP / UIP & Carry Trade */}
+      <div className="grid grid-cols-1 gap-4">
         <Expander
           title="Covered & Uncovered Interest Parity (CIP / UIP) & Carry Trade"
           defaultOpen={true}
@@ -931,12 +1075,10 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
               <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                 Spot <Var sym="S" sub="t" /> (CAD/USD)
               </label>
-              <input
-                type="number"
-                step={0.01}
+              <NumericInput
                 min={0.1}
                 value={spotRate}
-                onChange={(e) => setSpotRate(Number(e.target.value))}
+                onChange={(val) => setSpotRate(val)}
                 className="tabular-nums h-9 w-full rounded-[7px] border border-[var(--border-input)] bg-[var(--bg-input)] px-2.5 text-sm text-[var(--text-primary)]"
               />
             </div>
@@ -944,11 +1086,9 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
               <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                 CAD <Var sym="r" sub="f" sup="CAD" /> (%)
               </label>
-              <input
-                type="number"
-                step={0.25}
+              <NumericInput
                 value={state.cad_rf_pct}
-                onChange={(e) => updateState({ cad_rf_pct: Number(e.target.value) })}
+                onChange={(val) => updateState({ cad_rf_pct: val })}
                 className="tabular-nums h-9 w-full rounded-[7px] border border-[var(--border-input)] bg-[var(--bg-input)] px-2.5 text-sm text-[var(--text-primary)]"
               />
             </div>
@@ -956,23 +1096,19 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
               <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                 USD <Var sym="r" sub="f" sup="USD" /> (%)
               </label>
-              <input
-                type="number"
-                step={0.25}
+              <NumericInput
                 value={state.usd_rf_pct}
-                onChange={(e) => updateState({ usd_rf_pct: Number(e.target.value) })}
+                onChange={(val) => updateState({ usd_rf_pct: val })}
                 className="tabular-nums h-9 w-full rounded-[7px] border border-[var(--border-input)] bg-[var(--bg-input)] px-2.5 text-sm text-[var(--text-primary)]"
               />
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
-                Fama slope <Var sym="β" hat />
+                CAPM <Var sym="β" hat />
               </label>
-              <input
-                type="number"
-                step={0.05}
+              <NumericInput
                 value={state.uip_beta}
-                onChange={(e) => updateState({ uip_beta: Number(e.target.value) })}
+                onChange={(val) => updateState({ uip_beta: val })}
                 className="tabular-nums h-9 w-full rounded-[7px] border border-[var(--border-input)] bg-[var(--bg-input)] px-2.5 text-sm text-[var(--text-primary)]"
               />
             </div>
@@ -1016,7 +1152,7 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
           <p className="text-xs text-[var(--text-muted)]">
             Under strict UIP (<M><Var sym="β" /> = 1</M>), expected FX return is{' '}
             <strong className="tabular-nums">{(parity.uipExpectedFx * 100).toFixed(2)}%</strong> and
-            carry payoff is <span className="tabular-nums">0%</span>. With empirical Canadian Fama
+            carry payoff is <span className="tabular-nums">0%</span>. With empirical Canadian CAPM
             slope <M><Var sym="β" hat /> = {state.uip_beta}</M>, the return-motive term adjusts the
             mean-variance hedge ratio by{' '}
             <strong className="tabular-nums">{(analysis.returnMotive * 100).toFixed(1)}%</strong>.
@@ -1028,133 +1164,6 @@ export const InternationalFinancePage: React.FC<InternationalFinancePageProps> =
             the exchange rate can move against you. If you lock in the future exchange rate ahead of
             time (Covered Interest Parity), banks price out that interest-rate gap so there&apos;s no
             free lunch.
-          </PlainEnglishNote>
-        </Expander>
-
-        <Expander
-          title="Two-State Natural Hedge Simulator (Recession vs Expansion)"
-          defaultOpen={true}
-        >
-          <div className="grid grid-cols-3 gap-2.5">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
-                Recession Prob (%)
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={recProb}
-                onChange={(e) => setRecProb(Number(e.target.value))}
-                className="tabular-nums h-8 w-full rounded border border-[var(--border-input)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-primary)]"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
-                Recession <Var sym="R" sub="USD" /> (%)
-              </label>
-              <input
-                type="number"
-                value={recLocal}
-                onChange={(e) => setRecLocal(Number(e.target.value))}
-                className="tabular-nums h-8 w-full rounded border border-[var(--border-input)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-primary)]"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
-                Recession <Var sym="R" sub="FX" /> (%)
-              </label>
-              <input
-                type="number"
-                value={recFx}
-                onChange={(e) => setRecFx(Number(e.target.value))}
-                className="tabular-nums h-8 w-full rounded border border-[var(--border-input)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-primary)]"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
-                Expansion Prob (%)
-              </label>
-              <input
-                type="number"
-                disabled
-                value={100 - recProb}
-                className="tabular-nums h-8 w-full rounded border border-[var(--border-input)] bg-[var(--bg-subtle)] px-2 text-xs text-[var(--text-muted)]"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
-                Expansion <Var sym="R" sub="USD" /> (%)
-              </label>
-              <input
-                type="number"
-                value={expLocalState}
-                onChange={(e) => setExpLocalState(Number(e.target.value))}
-                className="tabular-nums h-8 w-full rounded border border-[var(--border-input)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-primary)]"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
-                Expansion <Var sym="R" sub="FX" /> (%)
-              </label>
-              <input
-                type="number"
-                value={expFxState}
-                onChange={(e) => setExpFxState(Number(e.target.value))}
-                className="tabular-nums h-8 w-full rounded border border-[var(--border-input)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-primary)]"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <MetricCard
-              label={
-                <>
-                  Recession <Var sym="R" sub="Base" />
-                </>
-              }
-              value={`${(rRecCad * 100).toFixed(2)}%`}
-            />
-            <MetricCard
-              label={
-                <>
-                  Expansion <Var sym="R" sub="Base" />
-                </>
-              }
-              value={`${(rExpCad * 100).toFixed(2)}%`}
-            />
-            <MetricCard
-              label={
-                <>
-                  <Var sym="σ" sub="USD" /> → <Var sym="σ" sub="Base" />
-                </>
-              }
-              value={`${(Math.sqrt(varLocal2) * 100).toFixed(1)}% → ${(Math.sqrt(varCad2) * 100).toFixed(1)}%`}
-            />
-            <MetricCard
-              label={
-                <>
-                  Exact <Expect><Var sym="R" sub="Base" /></Expect> (<Expect><Var sym="R" sub="FX" /></Expect>)
-                </>
-              }
-              value={`${(meanCad2 * 100).toFixed(2)}% (${(meanFx2 * 100).toFixed(1)}%)`}
-            />
-          </div>
-
-          <p className="text-xs text-[var(--text-muted)]">
-            <M>
-              Cov(<Var sym="R" sub="Local" />, <Var sym="R" sub="FX" />)
-            </M>{' '}
-            = <strong className="tabular-nums">{cov2.toFixed(4)}</strong>. When USD appreciates
-            during recessions, currency gains offset equity drawdowns even with zero expected FX
-            appreciation.
-          </p>
-
-          <PlainEnglishNote>
-            This coin-flip “good times vs. bad times” example shows how natural insurance works: even
-            if the US dollar averages 0% change over the long run, rising during recessions and
-            dipping during booms shrinks your bad-year losses and makes your overall ride much
-            calmer.
           </PlainEnglishNote>
         </Expander>
       </div>

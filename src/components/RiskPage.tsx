@@ -40,16 +40,23 @@ export const RiskPage: React.FC<RiskPageProps> = ({
         <div className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
           <div className="space-y-3">
             <h3 className="text-[1.12rem] font-bold text-[var(--text-primary)]">Portfolio risk</h3>
-            <button
-              type="button"
-              disabled={runningModule !== null}
-              onClick={() => runModelAction('risk_metrics')}
-              className="min-h-[37px] rounded-[8px] border border-[var(--border-button)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-sm font-semibold text-[var(--text-accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-            >
-              {runningModule === 'risk_metrics'
-                ? 'Calculating…'
-                : 'Calculate volatility, VaR & ES'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={runningModule !== null}
+                onClick={() => runModelAction('risk_metrics')}
+                className="min-h-[37px] rounded-[8px] border border-[var(--border-button)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              >
+                {runningModule === 'risk_metrics'
+                  ? 'Auto-calculating volatility, VaR & ES…'
+                  : risk.status === 'ok'
+                  ? 'Volatility, VaR & ES · Auto (Recalculate)'
+                  : 'Volatility, VaR & ES · Auto'}
+              </button>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                Updates automatically after optimization or risk limit changes.
+              </span>
+            </div>
 
             <div className="grid grid-cols-3 gap-2.5">
               <MetricCard
@@ -63,23 +70,40 @@ export const RiskPage: React.FC<RiskPageProps> = ({
               <MetricCard
                 label={
                   <>
-                    <Var sym="VaR" italic={false} sub={`${(state.confidence * 100).toFixed(0)}%`} />
+                    <Var sym="VaR" italic={false} sub={`${(state.confidence * 100).toFixed(0)}%`} />{' '}
+                    ({risk.currency ?? state.currency})
                   </>
                 }
-                value={risk.var_display ?? '—'}
+                value={
+                  risk.status === 'ok' && typeof risk.var_amount === 'number'
+                    ? Number(risk.var_amount).toLocaleString(undefined, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })
+                    : '—'
+                }
               />
               <MetricCard
                 label={
                   <>
-                    <Var sym="ES" italic={false} sub={`${(state.confidence * 100).toFixed(0)}%`} />
+                    <Var sym="ES" italic={false} sub={`${(state.confidence * 100).toFixed(0)}%`} />{' '}
+                    ({risk.currency ?? state.currency})
                   </>
                 }
-                value={risk.es_display ?? '—'}
+                value={
+                  risk.status === 'ok' && typeof risk.es_amount === 'number'
+                    ? Number(risk.es_amount).toLocaleString(undefined, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })
+                    : '—'
+                }
               />
             </div>
 
             <p className="tabular-nums text-xs text-[var(--text-muted)]">
-              {(state.confidence * 100).toFixed(1)}% confidence · {state.risk_days} trading days
+              {(state.confidence * 100).toFixed(1)}% confidence · {state.risk_days}{' '}
+              {state.risk_days === 1 ? 'trading day' : 'trading days'}
             </p>
 
             {risk.status === 'ok' && (
@@ -97,12 +121,12 @@ export const RiskPage: React.FC<RiskPageProps> = ({
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}{' '}
-                  {risk.currency} · <Var sym="ES" italic={false} />:{' '}
+                  {risk.currency} ({risk.var_display ?? '—'}) · <Var sym="ES" italic={false} />:{' '}
                   {Number(risk.es_amount).toLocaleString(undefined, {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}{' '}
-                  {risk.currency}
+                  {risk.currency} ({risk.es_display ?? '—'})
                 </p>
               </div>
             )}
@@ -183,6 +207,28 @@ export const RiskPage: React.FC<RiskPageProps> = ({
               />
             </div>
 
+            <div>
+              <div className="mb-1 flex items-center justify-between text-xs font-semibold text-[var(--text-secondary)]">
+                <span>
+                  Gold / commodity return shock · <Var sym="R" sub="cmdty" />
+                </span>
+                <span className="tabular-nums text-[var(--text-accent)]">
+                  {(state.commodity_shock ?? 0) >= 0
+                    ? `+${(state.commodity_shock ?? 0).toFixed(1)}%`
+                    : `${(state.commodity_shock ?? 0).toFixed(1)}%`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={-50}
+                max={50}
+                step={0.5}
+                value={state.commodity_shock ?? 0}
+                onChange={(e) => updateState({ commodity_shock: Number(e.target.value) })}
+                className="w-full accent-[var(--accent-primary)]"
+              />
+            </div>
+
             <div className="rounded-[9px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
               <div>
                 Foreign-currency holdings compound exact local and unhedged FX shocks:
@@ -214,8 +260,9 @@ export const RiskPage: React.FC<RiskPageProps> = ({
             <ResultExpander moduleName="stress_test" result={results.stress_test} />
             <PlainEnglishNote>
               Think of this as a fire drill for your savings. Use the sliders to see what happens
-              tomorrow if stocks plunge, interest rates jump (which pushes bond prices down), or the
-              US dollar swings—and how your currency hedge changes the final impact.
+              tomorrow if stocks plunge, interest rates jump (which pushes bond prices down), gold or
+              commodities rally or fall, or the US dollar swings—and how your currency hedge changes
+              the final impact.
             </PlainEnglishNote>
           </div>
         </div>

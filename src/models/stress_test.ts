@@ -97,14 +97,15 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
     const equityShock = Number(scenario.equity_return);
     const yieldBps = Number(scenario.yield_delta_bps);
     const fxShock = Number(scenario.fx_return);
+    const commodityShock = Number(scenario.commodity_return ?? 0);
     const wealth = Number(payload.client.deployable_wealth);
     const currency = payload.client.base_currency;
 
-    if (![equityShock, yieldBps, fxShock, wealth].every(Number.isFinite)) {
+    if (![equityShock, yieldBps, fxShock, commodityShock, wealth].every(Number.isFinite)) {
       throw new Error('Inputs must be finite.');
     }
-    if (equityShock < -1 || wealth <= 0) {
-      throw new Error('Equity shock must be at least -100%; wealth must be positive.');
+    if (equityShock < -1 || commodityShock < -1 || wealth <= 0) {
+      throw new Error('Equity and commodity shocks must be at least -100%; wealth must be positive.');
     }
     if (fxShock < -0.99) {
       throw new Error('FX shock must be above -99%.');
@@ -137,6 +138,16 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
 
       if (assetClass === 'Equity') {
         localShock = equityShock;
+      } else if (assetClass === 'Commodity') {
+        if (weight < 0) {
+          throw new Error('Commodity positions must be long-only.');
+        }
+        localShock = commodityShock;
+      } else if (assetClass === 'Alternative') {
+        if (weight < 0) {
+          throw new Error('Alternative positions must be long-only.');
+        }
+        localShock = 0.5 * equityShock + 0.5 * commodityShock;
       } else if (assetClass === 'Bond') {
         if (weight < 0) {
           throw new Error('Bond ETFs must be long-only.');

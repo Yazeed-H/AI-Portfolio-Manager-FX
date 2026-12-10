@@ -131,6 +131,108 @@ html[data-theme="parchment"] {
   --chart-negative: #c44536;
 }
 
+html[data-theme="seafoam"] {
+  --bg-canvas: #E6F4F1;
+  --bg-surface: #F4F9F9;
+  --bg-subtle: #DBEAFE;
+  --bg-input: #FFFFFF;
+  --bg-info: #E6F4F1;
+  --bg-hover: #DBEAFE;
+
+  --border-hairline: #B8D8EA;
+  --border-input: #8ABBFE;
+  --border-info: #8ABBFE;
+  --border-button: #8ABBFE;
+  --border-row: #DBEAFE;
+
+  --text-heading: #0B3340;
+  --text-primary: #103B47;
+  --text-secondary: #1E5263;
+  --text-muted: #456D7A;
+  --text-accent: #135EB5;
+  --text-on-accent: #FFFFFF;
+
+  --accent-primary: #196CD4;
+  --accent-hover: #1357AD;
+  --accent-soft: #B2F5A8;
+
+  --positive: #157F4A;
+  --negative: #C93B2B;
+
+  --sidebar-from: #0E3C47;
+  --sidebar-to: #0A293B;
+  --sidebar-active-bg: #196CD4;
+  --sidebar-border: rgba(138, 187, 254, 0.42);
+  --sidebar-text: #F4F9F9;
+  --sidebar-muted: #B2F5A8;
+
+  --metric-from: #F4F9F9;
+  --metric-to: #DBEAFE;
+
+  --chart-grid: #DBEAFE;
+  --chart-stroke: #F4F9F9;
+  --chart-positive: #169859;
+  --chart-negative: #D95338;
+
+  --chart-c1: #196CD4;
+  --chart-c2: #8ABBFE;
+  --chart-c3: #B2F5A8;
+  --chart-c4: #157F4A;
+  --chart-c5: #60A5FA;
+  --chart-c6: #0D9488;
+}
+
+html[data-theme="western"] {
+  --bg-canvas: rgba(129, 130, 132, 0.10);
+  --bg-surface: #FFFFFF;
+  --bg-subtle: rgba(129, 130, 132, 0.09);
+  --bg-input: #FFFFFF;
+  --bg-info: #F4EEFC;
+  --bg-hover: #EFE7FA;
+
+  --border-hairline: rgba(129, 130, 132, 0.30);
+  --border-input: #B2B3B5;
+  --border-info: #8F55E0;
+  --border-button: #8F55E0;
+  --border-row: rgba(129, 130, 132, 0.20);
+
+  --text-heading: #4F2683;
+  --text-primary: #000000;
+  --text-secondary: #201436;
+  --text-muted: #5A5B5D;
+  --text-accent: #4F2683;
+  --text-on-accent: #FFFFFF;
+
+  --accent-primary: #4F2683;
+  --accent-hover: #3B1A66;
+  --accent-soft: #EDE4FA;
+
+  --positive: #3D6B14;
+  --negative: #A64D0A;
+
+  --sidebar-from: #4F2683;
+  --sidebar-to: #201436;
+  --sidebar-active-bg: #8F55E0;
+  --sidebar-border: rgba(143, 85, 224, 0.55);
+  --sidebar-text: #FFFFFF;
+  --sidebar-muted: #E9DDFA;
+
+  --metric-from: #FFFFFF;
+  --metric-to: rgba(129, 130, 132, 0.08);
+
+  --chart-grid: rgba(129, 130, 132, 0.22);
+  --chart-stroke: #FFFFFF;
+  --chart-positive: #4F2683;
+  --chart-negative: #F0A757;
+
+  --chart-c1: #4F2683;
+  --chart-c2: #8F55E0;
+  --chart-c3: #201436;
+  --chart-c4: #B18AE8;
+  --chart-c5: #7DEAFB;
+  --chart-c6: #B9F876;
+}
+
 html {
   font-size: 16px;
 }
@@ -169,4 +271,19 @@ h1, h2, h3, h4, .font-display {
   background: linear-gradient(135deg, var(--metric-from), var(--metric-to));
   border: 1px solid var(--border-hairline);
   border-radius: 10px;
+}
+
+html[data-theme="seafoam"] .universal-metric {
+  border-top: 2px solid #8ABBFE;
+}
+
+html[data-theme="western"] .universal-metric {
+  border-top: 3px solid #4F2683;
+}
+
+html[data-theme="western"] main h1 {
+  display: inline-block;
+  padding-bottom: 4px;
+  border-bottom: 3px solid transparent;
+  border-image: linear-gradient(90deg, #4F2683 0%, #8F55E0 68%, #7DEAFB 78%, #B9F876 86%, #FCF05E 93%, #F0A757 100%) 1;
 }

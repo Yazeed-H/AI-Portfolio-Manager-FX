@@ -19,8 +19,11 @@ export function weightedReturn(
     const ticker: string = row.ticker;
     const assetClass: string = row.asset_class;
     const weight = finiteNumber(row.weight, `${ticker} weight`);
-    if (seen.has(ticker) || !['Equity', 'Bond', 'Cash'].includes(assetClass)) {
-      throw new Error('Use distinct tickers and Equity, Bond or Cash positions.');
+    if (
+      seen.has(ticker) ||
+      !['Equity', 'Bond', 'Commodity', 'Alternative', 'Cash'].includes(assetClass)
+    ) {
+      throw new Error('Use distinct tickers and Equity, Bond, Commodity, Alternative or Cash positions.');
     }
     if (assetClass === 'Cash' && weight < 0) {
       throw new Error('Universal requires nonnegative cash.');

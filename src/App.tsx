@@ -46,6 +46,50 @@ async function readJsonSafe<T = any>(resp: Response): Promise<T> {
   }
 }
 
+function nextAutoModule(s: ClientState, res: Record<string, ModelResult>): ModelName | null {
+  const needs = (m: ModelName) => !res[m] || res[m].status === 'not_connected';
+  const hasTickers = s.tickers.split(',').some((t) => t.trim().length > 0);
+  const canInvest = s.wealth > s.reserve && s.horizon >= 1;
+
+  if (res.cashflows?.status === 'ok' && canInvest && needs('required_return')) {
+    return 'required_return';
+  }
+  if (hasTickers && needs('market_data')) {
+    return 'market_data';
+  }
+  if (res.market_data?.status === 'ok' && needs('return_risk')) {
+    return 'return_risk';
+  }
+  if (
+    res.market_data?.status === 'ok' &&
+    res.return_risk?.status === 'ok' &&
+    res.required_return?.status === 'ok' &&
+    canInvest &&
+    needs('optimization')
+  ) {
+    return 'optimization';
+  }
+  if (
+    res.market_data?.status === 'ok' &&
+    res.return_risk?.status === 'ok' &&
+    res.optimization?.status === 'ok' &&
+    needs('risk_metrics')
+  ) {
+    return 'risk_metrics';
+  }
+  if (
+    res.return_risk?.status === 'ok' &&
+    res.optimization?.status === 'ok' &&
+    needs('benchmark')
+  ) {
+    return 'benchmark';
+  }
+  if (res.market_data?.status === 'ok' && needs('international_finance')) {
+    return 'international_finance';
+  }
+  return null;
+}
+
 export default function App() {
   const [page, setPage] = useState<WorkspacePage>('Client & AI');
   const [state, setState] = useState<ClientState>(DEFAULT_CLIENT_STATE);
@@ -64,11 +108,14 @@ export default function App() {
   const [runningModule, setRunningModule] = useState<string | null>(null);
   const [warningBanner, setWarningBanner] = useState<string | null>(null);
   const [chatBusy, setChatBusy] = useState(false);
+  const [buildingCashflows, setBuildingCashflows] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeId>(() => getStoredTheme());
 
   const prevFingerprintsRef = useRef<Record<FingerprintGroup, string> | null>(null);
+  const requestEpochRef = useRef(0);
+  const lastUserInputAtRef = useRef(0);
 
   useEffect(() => {
     applyTheme(theme);
@@ -92,6 +139,8 @@ export default function App() {
 
   // Replicate state.invalidate() whenever client inputs change
   const applyStateUpdate = (patch: Partial<ClientState>) => {
+    requestEpochRef.current += 1;
+    lastUserInputAtRef.current = Date.now();
     setState((prev) => {
       const next = { ...prev, ...patch };
       const payload = buildPayload(next, results);
@@ -122,6 +171,7 @@ export default function App() {
   const aiEnabled = serverConfig.enabled;
 
   const runModelAction = async (moduleName: ModelName) => {
+    const startEpoch = requestEpochRef.current;
     setWarningBanner(null);
     setRunningModule(moduleName);
     try {
@@ -132,6 +182,9 @@ export default function App() {
         body: JSON.stringify(payload),
       });
       const data = await readJsonSafe(resp);
+      if (requestEpochRef.current !== startEpoch) {
+        return;
+      }
       if (!resp.ok && !data.result) {
         throw new Error(data.error || data.message || `Model request failed (HTTP ${resp.status})`);
       }
@@ -143,30 +196,37 @@ export default function App() {
         moduleName === 'market_data' &&
         data.result?.status === 'ok' &&
         Array.isArray(data.result.dropped_tickers) &&
-        data.result.dropped_tickers.length > 0 &&
-        Array.isArray(data.result.reviewed_tickers)
+        data.result.dropped_tickers.length > 0
       ) {
-        const syncedTickers = data.result.reviewed_tickers.join(', ');
-        setState((prev) => {
-          const next = { ...prev, tickers: syncedTickers };
-          prevFingerprintsRef.current = inputFingerprints(buildPayload(next, nextResults));
-          return next;
-        });
         setWarningBanner(
-          data.result.message ||
-            `Dropped tickers with missing data or YTM: ${data.result.dropped_tickers
-              .map((d: any) => d.ticker)
-              .join(', ')}.`
+          `Ticker issue(s) found for ${data.result.dropped_tickers
+            .map((d: any) => d.ticker)
+            .join(', ')}. Review and fix or remove them on the Portfolio tab.`
         );
       } else if (data.result && data.result.status !== 'ok') {
         setWarningBanner(data.result.message || 'Model unavailable');
       }
     } catch (err: any) {
-      setWarningBanner(err?.message ?? 'Failed to run model');
+      if (requestEpochRef.current === startEpoch) {
+        setWarningBanner(err?.message ?? 'Failed to run model');
+      }
     } finally {
       setRunningModule(null);
     }
   };
+
+  // Automatically execute required_return, market_data, return_risk, optimization, risk_metrics, and benchmark
+  useEffect(() => {
+    if (runningModule !== null || chatBusy) return;
+    const nextMod = nextAutoModule(state, results);
+    if (!nextMod) return;
+    const elapsedSinceInput = Date.now() - lastUserInputAtRef.current;
+    const delay = elapsedSinceInput < 750 ? Math.max(40, 750 - elapsedSinceInput) : 40;
+    const timer = window.setTimeout(() => {
+      void runModelAction(nextMod);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [state, results, runningModule, chatBusy]);
 
   const applyProposal = (p: AssumptionProposal) => {
     const allowedKeys = new Set([
@@ -191,6 +251,7 @@ export default function App() {
       'risk_days',
       'max_var',
       'max_es',
+      'short_alpha_pct',
       'tickers',
     ]);
     const patch: Partial<ClientState> = {};
@@ -199,6 +260,8 @@ export default function App() {
         (patch as any)[k] = v;
       }
     }
+    requestEpochRef.current += 1;
+    lastUserInputAtRef.current = Date.now();
     setProposals([]);
     setState((prev) => {
       const next = { ...prev, ...patch };
@@ -249,7 +312,6 @@ export default function App() {
         let mergedValues: AssumptionProposal['values'] = {};
         let mergedRationale = '';
         let mergedMessage = 'Proposed only; user must apply in interface.';
-        let syncedMarketTickers: string | null = null;
         for (const t of data.traces) {
           if (t.applied === false) continue;
           if (t.module === 'propose_assumptions' && t.result?.status === 'ok') {
@@ -265,26 +327,9 @@ export default function App() {
             }
           } else if (t.module) {
             nextResults[t.module] = t.result;
-            if (
-              t.module === 'market_data' &&
-              t.result?.status === 'ok' &&
-              Array.isArray(t.result.dropped_tickers) &&
-              t.result.dropped_tickers.length > 0 &&
-              Array.isArray(t.result.reviewed_tickers)
-            ) {
-              syncedMarketTickers = t.result.reviewed_tickers.join(', ');
-            }
           }
         }
         setResults(nextResults);
-        if (syncedMarketTickers !== null) {
-          const updated = syncedMarketTickers;
-          setState((prev) => {
-            const next = { ...prev, tickers: updated };
-            prevFingerprintsRef.current = inputFingerprints(buildPayload(next, nextResults));
-            return next;
-          });
-        }
         if (hasProposal) {
           setProposals([
             {
@@ -307,6 +352,29 @@ export default function App() {
     }
   };
 
+  const handleBuildCashflowsWithAi = async () => {
+    if (chatBusy || runningModule !== null) return;
+    if (!aiEnabled) {
+      setChatError('AI is disabled by server configuration.');
+      return;
+    }
+    if (!aiConfigured) {
+      setConnectOpen(true);
+      setChatError(
+        'Enter your Gemini API key in "Connect AI" in the sidebar so the assistant can build your cash-flow schedule.'
+      );
+      return;
+    }
+    setBuildingCashflows(true);
+    try {
+      await handleSendChat(
+        'Please build and submit the annual cash-flow forecast right now using my current applied client profile (call submit_cashflow_forecast immediately).'
+      );
+    } finally {
+      setBuildingCashflows(false);
+    }
+  };
+
   const handleExportPlan = () => {
     const payload = buildPayload(state, results);
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -326,7 +394,7 @@ export default function App() {
             ▥ UNIVERSAL
           </div>
           <p className="mt-1 text-[0.875rem] text-[var(--sidebar-muted)]">
-            Investment research workspace
+            Invest in your universe
           </p>
         </div>
 
@@ -353,7 +421,7 @@ export default function App() {
                 }}
                 className={`w-full rounded-[8px] px-2.5 py-2.5 text-left text-[0.94rem] font-semibold transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-[var(--accent-primary)] text-[var(--text-on-accent)] shadow-[0_3px_12px_rgba(0,0,0,0.22)]'
+                    ? 'bg-[var(--sidebar-active-bg,var(--accent-primary))] text-[var(--text-on-accent)] shadow-[0_3px_12px_rgba(32,20,54,0.28)]'
                     : 'text-[var(--sidebar-text)] hover:bg-white/10'
                 }`}
               >
@@ -374,10 +442,11 @@ export default function App() {
           <div
             role="group"
             aria-label="Workspace theme"
-            className="grid grid-cols-3 gap-1 rounded-[9px] border border-[var(--sidebar-border)] bg-black/20 p-1"
+            className="grid grid-cols-2 gap-1 rounded-[9px] border border-[var(--sidebar-border)] bg-white/10 p-1"
           >
-            {THEME_OPTIONS.map((opt) => {
+            {THEME_OPTIONS.map((opt, idx) => {
               const active = theme === opt.id;
+              const isLastOdd = THEME_OPTIONS.length % 2 === 1 && idx === THEME_OPTIONS.length - 1;
               return (
                 <button
                   key={opt.id}
@@ -385,8 +454,10 @@ export default function App() {
                   aria-pressed={active}
                   onClick={() => setTheme(opt.id)}
                   className={`flex items-center justify-center gap-1.5 rounded-[6px] px-1.5 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    isLastOdd ? 'col-span-2' : ''
+                  } ${
                     active
-                      ? 'bg-white/20 text-white shadow-sm'
+                      ? 'bg-white/25 text-white shadow-sm'
                       : 'text-[var(--sidebar-muted)] hover:bg-white/10 hover:text-white'
                   }`}
                 >
@@ -564,6 +635,8 @@ export default function App() {
               aiConfigured={aiConfigured}
               aiEnabled={aiEnabled}
               onSendChat={handleSendChat}
+              onBuildCashflows={handleBuildCashflowsWithAi}
+              buildingCashflows={buildingCashflows}
               chatBusy={chatBusy}
               chatError={chatError}
             />

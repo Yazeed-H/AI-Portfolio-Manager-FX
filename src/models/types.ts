@@ -20,7 +20,7 @@ export interface GoalItem {
 }
 
 export interface AssetSetting {
-  asset_class: 'Auto' | 'Equity' | 'Bond';
+  asset_class: 'Auto' | 'Equity' | 'Bond' | 'Commodity' | 'Alternative';
   assumed_maturity_years: number;
 }
 
@@ -49,6 +49,7 @@ export interface ClientState {
   risk_days: number;
   max_var: number;
   max_es: number;
+  short_alpha_pct: number;
   rf: number;
   inflation: number;
   frequency: 'Monthly' | 'Quarterly' | 'Semiannual' | 'Annual' | 'Trigger only';
@@ -56,6 +57,7 @@ export interface ClientState {
   eq_shock: number;
   yield_shock: number;
   fx_shock: number;
+  commodity_shock?: number;
   hedge_ratio: number;
   cad_rf_pct: number;
   usd_rf_pct: number;
@@ -91,6 +93,7 @@ export type ProposableClientField =
   | 'risk_days'
   | 'max_var'
   | 'max_es'
+  | 'short_alpha_pct'
   | 'tickers';
 
 export interface AssumptionProposal {
@@ -141,6 +144,7 @@ export interface WorkspacePayload {
     horizon_trading_days: number;
     max_var: number;
     max_es: number;
+    short_alpha_threshold?: number;
   };
   constraints: {
     allow_short: boolean;
@@ -166,6 +170,7 @@ export interface WorkspacePayload {
     equity_return: number;
     yield_delta_bps: number;
     fx_return: number;
+    commodity_return?: number;
   };
   international?: {
     hedge_ratio: number;

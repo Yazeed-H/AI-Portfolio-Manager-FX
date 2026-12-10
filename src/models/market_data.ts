@@ -118,18 +118,79 @@ async function fetchYahooChart(
   return { meta, dates };
 }
 
+export type AssetClassName = 'Equity' | 'Bond' | 'Commodity' | 'Alternative';
+
+const COMMODITY_TICKERS = new Set([
+  'GLD',
+  'IAU',
+  'IAUM',
+  'SGOL',
+  'BAR',
+  'PHYS',
+  'GLDM',
+  'AAAU',
+  'SLV',
+  'PSLV',
+  'SIVR',
+  'PPLT',
+  'PALL',
+  'DBC',
+  'PDBC',
+  'GSG',
+  'USO',
+  'UNG',
+  'COMT',
+  'GC=F',
+  'SI=F',
+  'CL=F',
+  'HG=F',
+  'NG=F',
+  'PL=F',
+  'PA=F',
+]);
+
 function classifyYahooAsset(
   ticker: string,
   meta: YahooChartMeta,
   suppliedClass?: string,
   hasAiYield?: boolean
-): 'Equity' | 'Bond' {
+): AssetClassName {
+  if (
+    suppliedClass === 'Equity' ||
+    suppliedClass === 'Bond' ||
+    suppliedClass === 'Commodity' ||
+    suppliedClass === 'Alternative'
+  ) {
+    return suppliedClass;
+  }
   if (ticker in BOND_SOURCES || hasAiYield) return 'Bond';
-  if (suppliedClass === 'Equity' || suppliedClass === 'Bond') return suppliedClass;
+
   const qType = (meta.instrumentType ?? '').toUpperCase();
+  const desc = `${meta.longName ?? ''} ${meta.shortName ?? ''}`.toLowerCase();
+
+  if (qType === 'FUTURE' || COMMODITY_TICKERS.has(ticker)) {
+    return 'Commodity';
+  }
+  if (qType === 'CRYPTOCURRENCY') {
+    return 'Alternative';
+  }
   if (qType === 'EQUITY') return 'Equity';
-  if (qType === 'ETF') {
-    const desc = `${meta.longName ?? ''} ${meta.shortName ?? ''}`.toLowerCase();
+  if (qType === 'ETF' || qType === 'MUTUALFUND') {
+    if (
+      desc.includes('gold') ||
+      desc.includes('silver') ||
+      desc.includes('bullion') ||
+      desc.includes('precious metal') ||
+      desc.includes('platinum') ||
+      desc.includes('palladium') ||
+      desc.includes('commodity') ||
+      desc.includes('commodities') ||
+      desc.includes('crude oil') ||
+      desc.includes('natural gas') ||
+      desc.includes('copper')
+    ) {
+      return 'Commodity';
+    }
     if (
       desc.includes('bond') ||
       desc.includes('fixed income') ||
@@ -139,9 +200,22 @@ function classifyYahooAsset(
       desc.includes('credit') ||
       desc.includes('municipal') ||
       desc.includes('govt') ||
-      desc.includes('tips')
+      desc.includes('tips') ||
+      desc.includes('muni') ||
+      desc.includes('high yield') ||
+      desc.includes('t-bill') ||
+      desc.includes('floating rate')
     ) {
       return 'Bond';
+    }
+    if (
+      desc.includes('real estate') ||
+      desc.includes('reit') ||
+      desc.includes('bitcoin') ||
+      desc.includes('ethereum') ||
+      desc.includes('crypto')
+    ) {
+      return 'Alternative';
     }
     return 'Equity';
   }
@@ -208,7 +282,7 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
         continue;
       }
 
-      let assetClass: 'Equity' | 'Bond';
+      let assetClass: AssetClassName;
       try {
         assetClass = classifyYahooAsset(
           ticker,
@@ -222,8 +296,8 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
       }
 
       const qType = (s.meta.instrumentType ?? '').toUpperCase();
-      if (assetClass === 'Bond' && qType !== 'ETF') {
-        dropTicker(ticker, `${ticker}: the Bond sleeve accepts bond ETFs only.`);
+      if (assetClass === 'Bond' && qType !== 'ETF' && qType !== 'MUTUALFUND') {
+        dropTicker(ticker, `${ticker}: the Bond sleeve accepts bond funds/ETFs only.`);
         continue;
       }
 
@@ -364,7 +438,12 @@ export async function run(payload: WorkspacePayload): Promise<ModelResult> {
 
     if (keptTickers.length === 0) {
       const detail = droppedList.map((d) => `${d.ticker} (${d.reason})`).join('; ');
-      throw new Error(`No valid tickers remained after dropping incomplete/missing data: ${detail}`);
+      return {
+        status: 'error',
+        reviewed_tickers: [],
+        dropped_tickers: droppedList,
+        message: `Market data unavailable for ${detail}. Fix or remove the ticker(s) to continue.`,
+      };
     }
 
     const finalSymbols = Array.from(new Set([...keptTickers, ...benchmarkSymbols]));

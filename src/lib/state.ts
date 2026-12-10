@@ -23,9 +23,10 @@ export const DEFAULT_CLIENT_STATE: ClientState = {
   custom_return: false,
   desired_return_pct: 8.0,
   confidence: 0.95,
-  risk_days: 21,
+  risk_days: 1,
   max_var: 10.0,
   max_es: 15.0,
+  short_alpha_pct: -2.5,
   rf: 3.0,
   inflation: 2.0,
   frequency: 'Quarterly',
@@ -33,6 +34,7 @@ export const DEFAULT_CLIENT_STATE: ClientState = {
   eq_shock: -20.0,
   yield_shock: 100,
   fx_shock: 0.0,
+  commodity_shock: 0.0,
   hedge_ratio: 0.0,
   cad_rf_pct: 3.0,
   usd_rf_pct: 5.0,
@@ -135,6 +137,7 @@ export function buildPayload(
       horizon_trading_days: s.risk_days,
       max_var: s.max_var / 100,
       max_es: s.max_es / 100,
+      short_alpha_threshold: (s.short_alpha_pct ?? -2.5) / 100,
     },
     constraints: {
       allow_short: s.allow_short,
@@ -154,6 +157,7 @@ export function buildPayload(
       equity_return: s.eq_shock / 100,
       yield_delta_bps: s.yield_shock,
       fx_return: s.fx_shock / 100,
+      commodity_return: (s.commodity_shock ?? 0) / 100,
     },
     international: {
       hedge_ratio: s.hedge_ratio / 100,
@@ -166,7 +170,15 @@ export function buildPayload(
   };
 }
 
-export type FingerprintGroup = 'plan' | 'market' | 'risk' | 'shock' | 'policy' | 'international';
+export type FingerprintGroup =
+  | 'plan'
+  | 'market'
+  | 'risk'
+  | 'alpha_threshold'
+  | 'shock'
+  | 'policy'
+  | 'international'
+  | 'hedge';
 
 export function inputFingerprints(payload: WorkspacePayload): Record<FingerprintGroup, string> {
   const { risk_free_rate: _rf, ...marketRest } = payload.market;
@@ -200,18 +212,30 @@ export function inputFingerprints(payload: WorkspacePayload): Record<Fingerprint
       constraints,
       risk_aversion: payload.client.risk_aversion,
     },
+    alpha_threshold: {
+      short_alpha_threshold: payload.risk?.short_alpha_threshold ?? -0.025,
+    },
     shock: payload.stress,
     policy: payload.policy,
-    international: payload.international ?? {},
+    international: {
+      cad_rf: payload.international?.cad_rf ?? 0.03,
+      usd_rf: payload.international?.usd_rf ?? 0.05,
+      uip_beta: payload.international?.uip_beta ?? -0.565,
+    },
+    hedge: {
+      hedge_ratio: payload.international?.hedge_ratio ?? 0,
+    },
   };
 
   return {
     plan: sha256Sync(stableStringify(groups.plan)),
     market: sha256Sync(stableStringify(groups.market)),
     risk: sha256Sync(stableStringify(groups.risk)),
+    alpha_threshold: sha256Sync(stableStringify(groups.alpha_threshold)),
     shock: sha256Sync(stableStringify(groups.shock)),
     policy: sha256Sync(stableStringify(groups.policy)),
     international: sha256Sync(stableStringify(groups.international)),
+    hedge: sha256Sync(stableStringify(groups.hedge)),
   };
 }
 
@@ -266,6 +290,19 @@ export function invalidatedModules(
       models.add(m);
     }
   }
+  if (changed.has('alpha_threshold')) {
+    for (const m of [
+      'return_risk',
+      'optimization',
+      'risk_metrics',
+      'benchmark',
+      'stress_test',
+      'rebalancing',
+      'international_finance',
+    ] as ModelName[]) {
+      models.add(m);
+    }
+  }
   if (changed.has('shock')) {
     for (const m of ['stress_test', 'rebalancing', 'risk_metrics'] as ModelName[]) {
       models.add(m);
@@ -278,6 +315,11 @@ export function invalidatedModules(
   }
   if (changed.has('international')) {
     for (const m of ['international_finance', 'stress_test', 'rebalancing'] as ModelName[]) {
+      models.add(m);
+    }
+  }
+  if (changed.has('hedge')) {
+    for (const m of ['stress_test', 'rebalancing'] as ModelName[]) {
       models.add(m);
     }
   }

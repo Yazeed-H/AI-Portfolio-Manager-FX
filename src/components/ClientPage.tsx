@@ -10,6 +10,7 @@ import type {
   ModelResult,
 } from '../models/types';
 import { M, Var } from './MathText';
+import { NumericInput } from './NumericInput';
 import { DataTable, Expander, MetricCard, PlainEnglishNote, ResultExpander } from './ResultExpander';
 
 interface ClientPageProps {
@@ -24,9 +25,17 @@ interface ClientPageProps {
   aiConfigured: boolean;
   aiEnabled: boolean;
   onSendChat: (prompt: string) => Promise<void>;
+  onBuildCashflows: () => Promise<void>;
+  buildingCashflows: boolean;
   chatBusy: boolean;
   chatError: string | null;
 }
+
+const STARTER_PROMPTS = [
+  'Suggest a balanced 5+ ticker mix of stocks, ETFs, bonds, and US Treasuries for my profile.',
+  "I'm saving for both retirement and a home down payment in 5 years—help tailor my plan.",
+  'Walk me through a few quick questions to dial in my cash flow, goals, and risk limits.',
+];
 
 const INPUT_CLASS =
   'h-9 w-full rounded-[7px] border border-[var(--border-input)] bg-[var(--bg-input)] px-2.5 text-sm text-[var(--text-primary)] tabular-nums';
@@ -53,6 +62,7 @@ const PROPOSAL_LABELS: Record<string, string> = {
   risk_days: 'Risk horizon (days)',
   max_var: 'Max VaR (%)',
   max_es: 'Max ES (%)',
+  short_alpha_pct: 'Short-signal alpha cutoff (%)',
   tickers: 'Reviewed stock tickers',
 };
 
@@ -70,7 +80,7 @@ function formatProposalValue(key: string, val: unknown): string {
       .join(', ');
   }
   if (typeof val === 'number') {
-    if (['wage_growth', 'expense_growth', 'max_var', 'max_es'].includes(key)) {
+    if (['wage_growth', 'expense_growth', 'max_var', 'max_es', 'short_alpha_pct'].includes(key)) {
       return `${val}%`;
     }
     return val.toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -90,10 +100,11 @@ export const ClientPage: React.FC<ClientPageProps> = ({
   aiConfigured,
   aiEnabled,
   onSendChat,
+  onBuildCashflows,
+  buildingCashflows,
   chatBusy,
   chatError,
 }) => {
-  const [shareToAi, setShareToAi] = useState(false);
   const [promptInput, setPromptInput] = useState('');
 
   const targets = returnTargets(
@@ -120,7 +131,7 @@ export const ClientPage: React.FC<ClientPageProps> = ({
   const handleChatSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = promptInput.trim();
-    if (!trimmed || chatBusy || !(aiConfigured && aiEnabled && shareToAi)) return;
+    if (!trimmed || chatBusy || !(aiConfigured && aiEnabled)) return;
     setPromptInput('');
     await onSendChat(trimmed);
   };
@@ -150,12 +161,12 @@ export const ClientPage: React.FC<ClientPageProps> = ({
                 <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                   Age
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={18}
                   max={100}
+                  integer
                   value={state.age}
-                  onChange={(e) => updateState({ age: Number(e.target.value) })}
+                  onChange={(val) => updateState({ age: val })}
                   className={INPUT_CLASS}
                 />
               </div>
@@ -163,13 +174,11 @@ export const ClientPage: React.FC<ClientPageProps> = ({
                 <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                   Risk aversion · <Var sym="A" />
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={0.1}
                   max={30}
-                  step={0.1}
                   value={state.risk_aversion}
-                  onChange={(e) => updateState({ risk_aversion: Number(e.target.value) })}
+                  onChange={(val) => updateState({ risk_aversion: val })}
                   className={INPUT_CLASS}
                 />
               </div>
@@ -180,12 +189,10 @@ export const ClientPage: React.FC<ClientPageProps> = ({
                 <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                   Initial wealth · including reserve
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={0}
-                  step={1000}
                   value={state.wealth}
-                  onChange={(e) => updateState({ wealth: Number(e.target.value) })}
+                  onChange={(val) => updateState({ wealth: val })}
                   className={INPUT_CLASS}
                 />
               </div>
@@ -193,12 +200,10 @@ export const ClientPage: React.FC<ClientPageProps> = ({
                 <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                   Annual gross income
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={0}
-                  step={1000}
                   value={state.income}
-                  onChange={(e) => updateState({ income: Number(e.target.value) })}
+                  onChange={(val) => updateState({ income: val })}
                   className={INPUT_CLASS}
                 />
               </div>
@@ -209,14 +214,12 @@ export const ClientPage: React.FC<ClientPageProps> = ({
                 <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                   Investment horizon · years
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={1}
                   max={70}
+                  integer
                   value={state.horizon}
-                  onChange={(e) =>
-                    updateState({ horizon: Math.max(1, Math.round(Number(e.target.value))) })
-                  }
+                  onChange={(val) => updateState({ horizon: val })}
                   className={INPUT_CLASS}
                 />
               </div>
@@ -224,12 +227,12 @@ export const ClientPage: React.FC<ClientPageProps> = ({
                 <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                   Retirement age
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={18}
                   max={100}
+                  integer
                   value={state.retirement_age}
-                  onChange={(e) => updateState({ retirement_age: Number(e.target.value) })}
+                  onChange={(val) => updateState({ retirement_age: val })}
                   className={INPUT_CLASS}
                 />
               </div>
@@ -253,12 +256,10 @@ export const ClientPage: React.FC<ClientPageProps> = ({
                 <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                   Emergency cash reserve
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={0}
-                  step={1000}
                   value={state.reserve}
-                  onChange={(e) => updateState({ reserve: Number(e.target.value) })}
+                  onChange={(val) => updateState({ reserve: val })}
                   className={INPUT_CLASS}
                 />
               </div>
@@ -371,12 +372,10 @@ export const ClientPage: React.FC<ClientPageProps> = ({
                 <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                   Annual expenses
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={0}
-                  step={1000}
                   value={state.expenses}
-                  onChange={(e) => updateState({ expenses: Number(e.target.value) })}
+                  onChange={(val) => updateState({ expenses: val })}
                   className={INPUT_CLASS}
                 />
               </div>
@@ -384,13 +383,11 @@ export const ClientPage: React.FC<ClientPageProps> = ({
                 <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                   Annual wage growth · <M>%</M>
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={-20}
                   max={30}
-                  step={0.5}
                   value={state.wage_growth}
-                  onChange={(e) => updateState({ wage_growth: Number(e.target.value) })}
+                  onChange={(val) => updateState({ wage_growth: val })}
                   className={INPUT_CLASS}
                 />
               </div>
@@ -400,13 +397,11 @@ export const ClientPage: React.FC<ClientPageProps> = ({
               <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                 Annual expense growth · <M>%</M>
               </label>
-              <input
-                type="number"
+              <NumericInput
                 min={-10}
                 max={30}
-                step={0.5}
                 value={state.expense_growth}
-                onChange={(e) => updateState({ expense_growth: Number(e.target.value) })}
+                onChange={(val) => updateState({ expense_growth: val })}
                 className={INPUT_CLASS}
               />
             </div>
@@ -415,12 +410,10 @@ export const ClientPage: React.FC<ClientPageProps> = ({
               <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                 Terminal portfolio wealth / inheritance target
               </label>
-              <input
-                type="number"
+              <NumericInput
                 min={0}
-                step={1000}
                 value={state.inheritance}
-                onChange={(e) => updateState({ inheritance: Number(e.target.value) })}
+                onChange={(val) => updateState({ inheritance: val })}
                 className={INPUT_CLASS}
               />
             </div>
@@ -462,25 +455,20 @@ export const ClientPage: React.FC<ClientPageProps> = ({
                             />
                           </td>
                           <td className="p-1.5">
-                            <input
-                              type="number"
+                            <NumericInput
                               min={1}
                               max={state.horizon}
-                              step={1}
+                              integer
                               value={g.year}
-                              onChange={(e) =>
-                                updateGoal(idx, { year: Math.round(Number(e.target.value)) })
-                              }
+                              onChange={(val) => updateGoal(idx, { year: val })}
                               className="tabular-nums h-8 w-20 rounded border border-[var(--border-input)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-primary)]"
                             />
                           </td>
                           <td className="p-1.5">
-                            <input
-                              type="number"
+                            <NumericInput
                               min={0}
-                              step={100}
                               value={g.amount}
-                              onChange={(e) => updateGoal(idx, { amount: Number(e.target.value) })}
+                              onChange={(val) => updateGoal(idx, { amount: val })}
                               className="tabular-nums h-8 w-28 rounded border border-[var(--border-input)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-primary)]"
                             />
                           </td>
@@ -509,24 +497,32 @@ export const ClientPage: React.FC<ClientPageProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 pt-1">
+            <div className="grid grid-cols-1 gap-2.5 pt-1 sm:grid-cols-2">
               <button
                 type="button"
-                disabled={runningModule !== null}
-                onClick={() => runModelAction('cashflows')}
-                className="min-h-[37px] rounded-[8px] border border-[var(--border-button)] bg-[var(--bg-surface)] px-3 py-1.5 text-sm font-semibold text-[var(--text-accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-              >
-                {runningModule === 'cashflows' ? 'Running…' : 'Build cash-flow schedule'}
-              </button>
-              <button
-                type="button"
-                disabled={runningModule !== null}
-                onClick={() => runModelAction('required_return')}
+                disabled={runningModule !== null || chatBusy || buildingCashflows}
+                onClick={() => void onBuildCashflows()}
                 className="min-h-[37px] rounded-[8px] border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-1.5 text-sm font-semibold text-[var(--text-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
               >
-                {runningModule === 'required_return' ? 'Calculating…' : 'Find required return'}
+                {buildingCashflows ? 'AI building schedule…' : 'Build cash-flow schedule'}
+              </button>
+              <button
+                type="button"
+                disabled={runningModule !== null || chatBusy}
+                onClick={() => runModelAction('required_return')}
+                className="min-h-[37px] rounded-[8px] border border-[var(--border-button)] bg-[var(--bg-surface)] px-3 py-1.5 text-sm font-semibold text-[var(--text-accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              >
+                {runningModule === 'required_return'
+                  ? 'Auto-calculating required return…'
+                  : results.required_return?.status === 'ok'
+                  ? 'Required return · Auto (Re-run)'
+                  : 'Required return · Auto'}
               </button>
             </div>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Clicking “Build cash-flow schedule” triggers Universal AI directly without typing in
+              chat. Required return updates automatically as soon as your schedule is ready.
+            </p>
 
             <ResultExpander moduleName="cashflows" result={results.cashflows} />
             <ResultExpander moduleName="required_return" result={results.required_return} />
@@ -582,9 +578,10 @@ export const ClientPage: React.FC<ClientPageProps> = ({
 
             <PlainEnglishNote>
               This maps the money coming in and going out over the years—your paychecks, everyday
-              bills, big milestones like tuition or a home, and what you hope to leave behind. Clicking
-              “Find required return” works backward to find the minimum yearly growth rate your
-              investments need to earn so your money lasts.
+              bills, big milestones like tuition or a home, and what you hope to leave behind.
+              Clicking “Build cash-flow schedule” asks the AI to draft that schedule automatically,
+              and the app immediately calculates the minimum yearly growth rate your investments
+              need to earn so your money lasts.
             </PlainEnglishNote>
           </Expander>
 
@@ -608,16 +605,30 @@ export const ClientPage: React.FC<ClientPageProps> = ({
               <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
                 Risk horizon · trading days (<Var sym="T" />)
               </label>
-              <input
-                type="number"
+              <NumericInput
                 min={1}
                 max={252}
+                integer
                 value={state.risk_days}
-                onChange={(e) =>
-                  updateState({ risk_days: Math.max(1, Math.round(Number(e.target.value))) })
-                }
+                onChange={(val) => updateState({ risk_days: val })}
                 className={INPUT_CLASS}
               />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
+                Short-signal alpha threshold · % (<M><Var sym="α" /> &lt; threshold</M>)
+              </label>
+              <NumericInput
+                min={-50}
+                max={50}
+                value={state.short_alpha_pct ?? -2.5}
+                onChange={(val) => updateState({ short_alpha_pct: val })}
+                className={INPUT_CLASS}
+              />
+              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                Default is −2.5%. Equities with expected alpha below this percentage are flagged as
+                short-eligible (only used when short selling is allowed).
+              </p>
             </div>
             <div>
               <div className="mb-1 flex items-center justify-between text-xs font-semibold text-[var(--text-secondary)]">
@@ -683,12 +694,35 @@ export const ClientPage: React.FC<ClientPageProps> = ({
               </div>
             )}
 
-            <div className="h-[390px] space-y-2.5 overflow-y-auto rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
+            <div className="h-[390px] space-y-2.5 overflow-y-auto rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
               {messages.length === 0 ? (
-                <div className="flex h-full items-center justify-center px-4 text-center text-xs text-[var(--text-muted)]">
-                  Tell Universal about your age, savings, income, family goals, or comfort with
-                  market swings. It will ask focused follow-up questions and propose settings you
-                  can apply in one click.
+                <div className="flex h-full flex-col items-center justify-center gap-3 px-3 text-center">
+                  <div className="max-w-md space-y-1.5">
+                    <h4 className="font-display text-lg font-extrabold tracking-tight text-[var(--text-heading)]">
+                      Welcome to <strong className="font-extrabold text-[var(--text-accent)]">your</strong> universe
+                    </h4>
+                    <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                      Tell Universal about your age, savings, income, family goals, or comfort with
+                      market swings. It will ask focused follow-up questions and propose settings you
+                      can apply in one click.
+                    </p>
+                  </div>
+                  <div className="w-full max-w-md space-y-1.5 pt-1 text-left">
+                    <div className="text-[11px] font-semibold tracking-wide text-[var(--text-muted)]">
+                      Try a starter prompt:
+                    </div>
+                    {STARTER_PROMPTS.map((starter) => (
+                      <button
+                        key={starter}
+                        type="button"
+                        disabled={!(aiConfigured && aiEnabled) || chatBusy}
+                        onClick={() => void onSendChat(starter)}
+                        className="block w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-left text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-button)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        “{starter}”
+                      </button>
+                    ))}
+                  </div>
                 </div>
               ) : (
                 messages.map((m, idx) => (
@@ -774,30 +808,18 @@ export const ClientPage: React.FC<ClientPageProps> = ({
               </div>
             )}
 
-            <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
-              <input
-                type="checkbox"
-                checked={shareToAi}
-                onChange={(e) => setShareToAi(e.target.checked)}
-                className="h-4 w-4 accent-[var(--accent-primary)]"
-              />
-              <span>Send this client profile and results to Gemini when chatting</span>
-            </label>
-
             <form onSubmit={handleChatSubmit} className="flex items-center gap-2">
               <input
                 type="text"
                 value={promptInput}
                 onChange={(e) => setPromptInput(e.target.value)}
-                disabled={!(aiConfigured && aiEnabled && shareToAi) || chatBusy}
+                disabled={!(aiConfigured && aiEnabled) || chatBusy}
                 placeholder="Tell Universal about the client…"
                 className="h-10 flex-1 rounded-[9px] border border-[var(--border-input)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)] disabled:bg-[var(--bg-subtle)] disabled:text-[var(--text-muted)]"
               />
               <button
                 type="submit"
-                disabled={
-                  !(aiConfigured && aiEnabled && shareToAi) || chatBusy || !promptInput.trim()
-                }
+                disabled={!(aiConfigured && aiEnabled) || chatBusy || !promptInput.trim()}
                 className="inline-flex h-10 items-center justify-center rounded-[9px] bg-[var(--accent-primary)] px-3.5 text-[var(--text-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-40"
               >
                 <Send className="h-4 w-4" />

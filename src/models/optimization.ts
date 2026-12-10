@@ -5,8 +5,8 @@ import { PORTFOLIO_BENCHMARK } from './return_risk';
 import {
   contextSignature,
   evaluatePortfolio,
+  getShortAlphaThreshold,
   normalTailFactors,
-  SHORT_ALPHA_THRESHOLD,
   TOLERANCE,
   TRADING_DAYS,
 } from './risk_metrics';
@@ -350,8 +350,9 @@ export function run(payload: WorkspacePayload): ModelResult {
 
     const cov: number[][] = matrix.values;
     const means = tickers.map((t) => finiteNumber(estimates[t].forecast_return, `${t} return`));
-    if (tickers.some((t) => estimates[t].asset_class !== 'Equity' && estimates[t].asset_class !== 'Bond')) {
-      throw new Error('Use Equity and Bond estimates; the optimizer adds cash.');
+    const supportedClasses = new Set(['Equity', 'Bond', 'Commodity', 'Alternative']);
+    if (tickers.some((t) => !supportedClasses.has(estimates[t].asset_class))) {
+      throw new Error('Use Equity, Bond, Commodity, or Alternative estimates; the optimizer adds cash.');
     }
     const alphas = tickers.map((t) => {
       const row = estimates[t];
@@ -360,12 +361,13 @@ export function run(payload: WorkspacePayload): ModelResult {
         : 0;
     });
 
+    const shortAlphaThreshold = getShortAlphaThreshold(payload);
     const shortIndices: number[] = [];
     for (let i = 0; i < tickers.length; i++) {
       if (
         constraints.allow_short &&
         estimates[tickers[i]].asset_class === 'Equity' &&
-        alphas[i] < SHORT_ALPHA_THRESHOLD
+        alphas[i] < shortAlphaThreshold
       ) {
         shortIndices.push(i);
       }
@@ -422,8 +424,8 @@ export function run(payload: WorkspacePayload): ModelResult {
       short_collateral_weight: shortNotional,
       rationale:
         `Uses age-adjusted risk aversion (${(ageFac * 100).toFixed(0)}% allocation factor). ` +
-        'Equity shorts require expected alpha below -2.5% and client permission. ' +
-        'Enforces the return floor, funding rules, and normal VaR and ES limits. Bonds are long-only. ' +
+        `Equity shorts require expected alpha below ${(shortAlphaThreshold * 100).toFixed(1)}% and client permission. ` +
+        'Enforces the return floor, funding rules, and normal VaR and ES limits. Bonds, commodities, and alternatives are long-only. ' +
         'Borrowing is prohibited; long purchases plus short collateral fit within investable wealth. ' +
         'Equity shorts require 100% additional cash collateral. Cash earns the modeled risk-free rate, ' +
         'including restricted balances. Short-borrow and trading fees are excluded.',

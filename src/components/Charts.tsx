@@ -1,7 +1,14 @@
 import React, { useState } from 'react';
 import { M, Var } from './MathText';
 
-const PALETTE = ['#075dff', '#4d94ff', '#8ac4ff', '#173d85', '#0ca678', '#b2bfff'];
+const PALETTE = [
+  'var(--chart-c1, #075dff)',
+  'var(--chart-c2, #4d94ff)',
+  'var(--chart-c3, #8ac4ff)',
+  'var(--chart-c4, #173d85)',
+  'var(--chart-c5, #0ca678)',
+  'var(--chart-c6, #b2bfff)',
+];
 
 export interface ChartRow {
   ticker: string;

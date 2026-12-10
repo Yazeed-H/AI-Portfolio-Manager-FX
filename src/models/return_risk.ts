@@ -1,5 +1,5 @@
 import { finiteNumber } from './cashflows';
-import { SHORT_ALPHA_THRESHOLD, TRADING_DAYS } from './risk_metrics';
+import { getShortAlphaThreshold, TRADING_DAYS } from './risk_metrics';
 import type { ModelResult, WorkspacePayload } from './types';
 
 export const PORTFOLIO_BENCHMARK = 'SPY';
@@ -111,14 +111,16 @@ export function run(payload: WorkspacePayload): ModelResult {
       throw new Error('Apply at least one reviewed equity ticker.');
     }
     const assetClasses: Record<string, string> = marketData.asset_classes;
-    const unsupported = tickers.filter(
-      (t) => assetClasses[t] !== 'Equity' && assetClasses[t] !== 'Bond'
-    );
+    const supportedClasses = new Set(['Equity', 'Bond', 'Commodity', 'Alternative']);
+    const unsupported = tickers.filter((t) => !supportedClasses.has(assetClasses[t]));
     if (tickers.includes(CAPM_BENCHMARK) || unsupported.length > 0) {
-      throw new Error('Classify reviewed assets as Equity or Bond; ^GSPC is benchmark data.');
+      throw new Error(
+        'Classify reviewed assets as Equity, Bond, Commodity, or Alternative; ^GSPC is benchmark data.'
+      );
     }
     const equities = tickers.filter((t) => assetClasses[t] === 'Equity');
     const bonds = tickers.filter((t) => assetClasses[t] === 'Bond');
+    const priceReturnAssets = tickers.filter((t) => assetClasses[t] !== 'Bond');
     const bondYtmMap: Record<string, number> = marketData.bond_ytm ?? {};
     for (const b of bonds) {
       finiteNumber(bondYtmMap[b], `${b} YTM`);
@@ -187,14 +189,16 @@ export function run(payload: WorkspacePayload): ModelResult {
       assetBetas[ticker] = sampleCov(excessAsset, excessMarket) / marketVariance;
     }
 
+    const shortAlphaThreshold = getShortAlphaThreshold(payload);
     const estimates: Array<Record<string, any>> = [];
     for (const ticker of tickers) {
-      if (assetClasses[ticker] === 'Equity') {
+      const aClass = assetClasses[ticker];
+      if (aClass === 'Equity') {
         const forecast = annualAr1(retSeries[ticker]);
         const beta = assetBetas[ticker];
         const capmReturn = annualRf + beta * (annualMarket - annualRf);
         const expectedAlpha = forecast - capmReturn;
-        const signal = expectedAlpha < SHORT_ALPHA_THRESHOLD;
+        const signal = expectedAlpha < shortAlphaThreshold;
         estimates.push({
           ticker,
           asset_class: 'Equity',
@@ -204,6 +208,19 @@ export function run(payload: WorkspacePayload): ModelResult {
           expected_alpha: expectedAlpha,
           short_signal: signal,
           decision_signal: signal ? 'SHORT_SIGNAL' : 'HOLD_OR_INCLUDE',
+        });
+      } else if (aClass === 'Commodity' || aClass === 'Alternative') {
+        const forecast = annualAr1(retSeries[ticker]);
+        estimates.push({
+          ticker,
+          asset_class: aClass,
+          forecast_return: forecast,
+          forecast_method: AR1_METHOD,
+          capm_return: null,
+          beta: assetBetas[ticker],
+          expected_alpha: null,
+          short_signal: false,
+          decision_signal: 'LONG_ONLY',
         });
       } else {
         estimates.push({
@@ -222,9 +239,9 @@ export function run(payload: WorkspacePayload): ModelResult {
 
     const covValues = sampleCovMatrix(tickers.map((t) => retSeries[t]));
     const forecastMethod =
-      equities.length > 0 && bonds.length > 0
-        ? `Equity ${AR1_METHOD}; bond YTM with unchanged yields and FX`
-        : equities.length > 0
+      priceReturnAssets.length > 0 && bonds.length > 0
+        ? `Equities/commodities/alternatives: ${AR1_METHOD}; bond YTM with unchanged yields and FX`
+        : priceReturnAssets.length > 0
         ? AR1_METHOD
         : 'Bond YTM with unchanged yields and FX';
 
@@ -248,7 +265,7 @@ export function run(payload: WorkspacePayload): ModelResult {
         values: covValues,
       },
       asset_betas: assetBetas,
-      short_alpha_threshold: SHORT_ALPHA_THRESHOLD,
+      short_alpha_threshold: shortAlphaThreshold,
       risk_free_rate: annualRf,
       risk_free_source: marketData.risk_free_source,
       risk_free_as_of_date: marketData.risk_free_as_of_date,

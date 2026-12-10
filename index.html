@@ -17,7 +17,7 @@
       (function () {
         try {
           var t = localStorage.getItem('universal_theme');
-          if (t === 'obsidian' || t === 'parchment' || t === 'daylight') {
+          if (t === 'obsidian' || t === 'parchment' || t === 'daylight' || t === 'seafoam' || t === 'western') {
             document.documentElement.setAttribute('data-theme', t);
             if (t === 'obsidian') document.documentElement.classList.add('dark');
           }

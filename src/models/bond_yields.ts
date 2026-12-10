@@ -2,6 +2,8 @@ export const BOND_SOURCES: Record<string, string> = {
   IEF: 'https://www.blackrock.com/uk/professionals/en/products/239456/ishares-710-year-treasury-bond-etf',
   LQD: 'https://www.blackrock.com/uk/professionals/en/products/239566/ishares-iboxx-investment-grade-corporate-bond-etf-lqd',
   AGG: 'https://www.blackrock.com/uk/professionals/en/products/239458/ishares-core-u-s-aggregate-bond-etf-agg',
+  TLT: 'https://www.blackrock.com/uk/professionals/en/products/239454/ishares-20-year-treasury-bond-etf',
+  HYG: 'https://www.blackrock.com/uk/professionals/en/products/239565/ishares-iboxx-high-yield-corporate-bond-etf',
 };
 
 const MONTHS: Record<string, number> = {

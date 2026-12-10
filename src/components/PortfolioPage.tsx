@@ -3,7 +3,7 @@ import { validatePortfolioTable } from '../lib/state';
 import type { ClientState, ModelName, ModelResult } from '../models/types';
 import { Charts } from './Charts';
 import { M, Var } from './MathText';
-import { DataTable, Expander, MetricCard, PlainEnglishNote, ResultExpander } from './ResultExpander';
+import { DataTable, MetricCard, PlainEnglishNote, ResultExpander } from './ResultExpander';
 
 interface PortfolioPageProps {
   state: ClientState;
@@ -24,7 +24,7 @@ const DEMO_RESULT: ModelResult = {
     { ticker: 'JNJ', asset_class: 'Equity', weight: 0.15, forecast_return: 0.06, capm_return: 0.055, beta: 0.6 },
     { ticker: 'IEF', asset_class: 'Bond', weight: 0.2, forecast_return: 0.04, capm_return: null, beta: null },
     { ticker: 'LQD', asset_class: 'Bond', weight: 0.15, forecast_return: 0.05, capm_return: null, beta: null },
-    { ticker: 'CAD cash', asset_class: 'Cash', weight: 0.05, forecast_return: 0.02, capm_return: null, beta: 0 },
+    { ticker: 'CAD cash (US Treasuries)', asset_class: 'Cash', weight: 0.05, forecast_return: 0.02, capm_return: null, beta: 0 },
   ],
   currency_exposure: [
     {
@@ -101,6 +101,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
   runningModule,
 }) => {
   const [tab, setTab] = useState<'overview' | 'details'>('overview');
+  const [tickerEdits, setTickerEdits] = useState<Record<string, string>>({});
 
   const tickers = Array.from(
     new Set(
@@ -113,7 +114,10 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
 
   const updateAssetSetting = (
     ticker: string,
-    patch: { asset_class?: 'Auto' | 'Equity' | 'Bond'; assumed_maturity_years?: number }
+    patch: {
+      asset_class?: 'Auto' | 'Equity' | 'Bond' | 'Commodity' | 'Alternative';
+      assumed_maturity_years?: number;
+    }
   ) => {
     const prev = state.asset_settings[ticker] ?? {
       asset_class: 'Auto',
@@ -124,6 +128,75 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
         ...state.asset_settings,
         [ticker]: { ...prev, ...patch },
       },
+    });
+  };
+
+  const handleFixTicker = (oldTicker: string) => {
+    const upperOld = oldTicker.toUpperCase();
+    const cleaned = (tickerEdits[upperOld] ?? upperOld).trim().toUpperCase();
+    if (!cleaned) return;
+
+    if (cleaned === upperOld) {
+      setTickerEdits((prev) => {
+        const next = { ...prev };
+        delete next[upperOld];
+        return next;
+      });
+      void runModelAction('market_data');
+      return;
+    }
+
+    const nextTickers: string[] = [];
+    for (const t of tickers) {
+      const candidate = t === upperOld ? cleaned : t;
+      if (!nextTickers.includes(candidate)) nextTickers.push(candidate);
+    }
+    const nextSettings = { ...state.asset_settings };
+    if (nextSettings[upperOld] && !nextSettings[cleaned]) {
+      nextSettings[cleaned] = nextSettings[upperOld];
+    }
+    delete nextSettings[upperOld];
+
+    setTickerEdits((prev) => {
+      const next = { ...prev };
+      delete next[upperOld];
+      return next;
+    });
+    updateState({
+      tickers: nextTickers.join(', '),
+      asset_settings: nextSettings,
+    });
+  };
+
+  const handleRemoveTicker = (targetTicker: string) => {
+    const upperTarget = targetTicker.toUpperCase();
+    const nextTickers = tickers.filter((t) => t !== upperTarget);
+    const nextSettings = { ...state.asset_settings };
+    delete nextSettings[upperTarget];
+    setTickerEdits((prev) => {
+      const next = { ...prev };
+      delete next[upperTarget];
+      return next;
+    });
+    updateState({
+      tickers: nextTickers.join(', '),
+      asset_settings: nextSettings,
+    });
+  };
+
+  const handleRemoveAllDropped = (droppedList: Array<{ ticker: string }>) => {
+    const toRemove = new Set(droppedList.map((d) => String(d.ticker).toUpperCase()));
+    const nextTickers = tickers.filter((t) => !toRemove.has(t));
+    const nextSettings = { ...state.asset_settings };
+    for (const t of toRemove) delete nextSettings[t];
+    setTickerEdits((prev) => {
+      const next = { ...prev };
+      for (const t of toRemove) delete next[t];
+      return next;
+    });
+    updateState({
+      tickers: nextTickers.join(', '),
+      asset_settings: nextSettings,
     });
   };
 
@@ -150,7 +223,8 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
   const classSummary = (() => {
     const map = new Map<string, number>();
     for (const row of df) {
-      map.set(row.asset_class, (map.get(row.asset_class) ?? 0) + row.weight);
+      const label = row.asset_class === 'Cash' ? 'Cash (US Treasuries)' : row.asset_class;
+      map.set(label, (map.get(label) ?? 0) + row.weight);
     }
     return Array.from(map.entries()).map(([ticker, weight]) => ({ ticker, weight }));
   })();
@@ -163,6 +237,14 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
     .filter((x) => ['bond', 'fixed income'].includes(String(x.asset_class).toLowerCase()))
     .map((x) => ({ ticker: x.ticker, weight: x.weight }));
 
+  const commodityOrAltRows = df
+    .filter((x) =>
+      ['commodity', 'alternative', 'gold', 'real estate'].includes(
+        String(x.asset_class).toLowerCase()
+      )
+    )
+    .map((x) => ({ ticker: x.ticker, weight: x.weight }));
+
   const deployable = Math.max(0, state.wealth - state.reserve);
   const classDenom = new Map<string, number>();
   for (const row of df) {
@@ -171,9 +253,14 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
 
   const detailedView = df.map((row) => {
     const denom = classDenom.get(row.asset_class) ?? 0;
+    const isCash = row.asset_class === 'Cash';
+    const tickerDisplay =
+      isCash && !String(row.ticker).includes('(US Treasuries)')
+        ? `${row.ticker} (US Treasuries)`
+        : row.ticker;
     const out: Record<string, any> = {
-      ticker: row.ticker,
-      asset_class: row.asset_class,
+      ticker: tickerDisplay,
+      asset_class: isCash ? 'Cash (US Treasuries)' : row.asset_class,
       weight: row.weight,
       position: row.weight < 0 ? 'Short' : row.weight > 0 ? 'Long' : 'Flat',
       amount_base_currency: row.weight * deployable,
@@ -190,6 +277,36 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
     return out;
   });
 
+  const droppedTickers: Array<{ ticker: string; reason: string }> = Array.isArray(
+    marketData?.dropped_tickers
+  )
+    ? marketData.dropped_tickers
+    : [];
+
+  const liveCurrencyExposure = Array.isArray(r.currency_exposure)
+    ? r.currency_exposure.map((row: Record<string, any>) => {
+        const isForeign = row.currency !== state.currency;
+        if (!isForeign) {
+          return {
+            ...row,
+            status: `${state.currency} cash (US Treasuries)`,
+          };
+        }
+        const h = state.demo ? 0 : Math.min(1, Math.max(0, state.hedge_ratio / 100));
+        const w = Number(row.portfolio_weight) || 0;
+        return {
+          ...row,
+          net_unhedged_fx_weight: w * (1 - h),
+          status:
+            h >= 0.999
+              ? '100% forward hedged'
+              : h > 0.001
+              ? `${(h * 100).toFixed(0)}% forward hedged`
+              : 'Unhedged foreign currency',
+        };
+      })
+    : [];
+
   return (
     <div className="space-y-4">
       <div>
@@ -201,7 +318,12 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
         </p>
       </div>
 
-      <Expander title="Universe & model controls" defaultOpen={false}>
+      <section className="space-y-3 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-[1.12rem] font-bold text-[var(--text-primary)]">
+            Universe &amp; model controls
+          </h3>
+        </div>
         <div>
           <label className="mb-1 block text-xs font-semibold text-[var(--text-secondary)]">
             Reviewed tickers · comma separated
@@ -223,9 +345,6 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                   <tr>
                     <th className="px-3 py-2 text-left font-semibold">Ticker</th>
                     <th className="px-3 py-2 text-left font-semibold">Asset class</th>
-                    <th className="px-3 py-2 text-left font-semibold">
-                      Assumed bond ETF maturity · years
-                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-row)] bg-[var(--bg-surface)]">
@@ -242,7 +361,12 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                             value={setting.asset_class}
                             onChange={(e) =>
                               updateAssetSetting(t, {
-                                asset_class: e.target.value as 'Auto' | 'Equity' | 'Bond',
+                                asset_class: e.target.value as
+                                  | 'Auto'
+                                  | 'Equity'
+                                  | 'Bond'
+                                  | 'Commodity'
+                                  | 'Alternative',
                               })
                             }
                             className="h-8 rounded border border-[var(--border-input)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-primary)]"
@@ -250,22 +374,9 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                             <option value="Auto">Auto</option>
                             <option value="Equity">Equity</option>
                             <option value="Bond">Bond</option>
+                            <option value="Commodity">Commodity</option>
+                            <option value="Alternative">Alternative</option>
                           </select>
-                        </td>
-                        <td className="px-3 py-1.5">
-                          <input
-                            type="number"
-                            min={0.1}
-                            max={100}
-                            step={0.5}
-                            value={setting.assumed_maturity_years}
-                            onChange={(e) =>
-                              updateAssetSetting(t, {
-                                assumed_maturity_years: Number(e.target.value),
-                              })
-                            }
-                            className="tabular-nums h-8 w-28 rounded border border-[var(--border-input)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-primary)]"
-                          />
                         </td>
                       </tr>
                     );
@@ -274,9 +385,9 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
               </table>
             </div>
             <p className="text-xs text-[var(--text-muted)]">
-              Auto uses Yahoo classification. Override an ambiguous classification here. Bond
-              holdings must be ETFs. Maturity is used only when published duration/maturity is
-              unavailable.
+              Auto uses Yahoo classification (equities, bond funds, gold/commodity futures &amp;
+              trusts, and alternatives like REITs). Override an ambiguous classification here. Bond
+              holdings can be bond ETFs or issuers matched with published YTM.
             </p>
           </div>
         )}
@@ -285,7 +396,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
           <MetricCard
             label={
               <>
-                FRED DGS30 · cash-rate proxy (<Var sym="r" sub="f" />)
+                FRED DGS30 · cash rate (<Var sym="r" sub="f" /> · US Treasuries)
               </>
             }
             value={rate === null ? 'Download data first' : `${(rate * 100).toFixed(2)}%`}
@@ -293,56 +404,190 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
           <MetricCard label="Reporting currency" value={state.currency} />
         </div>
 
-        {rate !== null && (
-          <p className="text-xs text-[var(--text-muted)]">
-            FRED observation: {marketData.risk_free_as_of_date ?? '—'}.{' '}
-            {marketData.risk_free_proxy_assumption ?? ''}
-          </p>
-        )}
+        <p className="text-xs text-[var(--text-muted)]">
+          Uninvested {state.currency} cash balances ({state.currency} cash (US Treasuries)) are
+          modeled as cash invested in US Treasuries using the FRED DGS30 yield proxy.
+          {rate !== null && (
+            <>
+              {' '}
+              FRED observation: {marketData.risk_free_as_of_date ?? '—'}.{' '}
+              {marketData.risk_free_proxy_assumption ?? ''}
+            </>
+          )}
+        </p>
 
         <p className="text-xs text-[var(--text-muted)]">
           Short-selling permission is set in Client &amp; AI. Borrowing is disabled for every
           portfolio.
         </p>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-          <button
-            type="button"
-            disabled={runningModule !== null}
-            onClick={() => runModelAction('market_data')}
-            className="min-h-[37px] rounded-[8px] border border-[var(--border-button)] bg-[var(--bg-surface)] px-3 py-1.5 text-sm font-semibold text-[var(--text-accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-          >
-            {runningModule === 'market_data' ? 'Downloading…' : 'Download market data'}
-          </button>
-          <button
-            type="button"
-            disabled={runningModule !== null}
-            onClick={() => runModelAction('return_risk')}
-            className="min-h-[37px] rounded-[8px] border border-[var(--border-button)] bg-[var(--bg-surface)] px-3 py-1.5 text-sm font-semibold text-[var(--text-accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-          >
-            {runningModule === 'return_risk' ? 'Estimating…' : 'Estimate returns & beta'}
-          </button>
-          <button
-            type="button"
-            disabled={runningModule !== null}
-            onClick={() => runModelAction('optimization')}
-            className="min-h-[37px] rounded-[8px] border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-1.5 text-sm font-semibold text-[var(--text-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
-          >
-            {runningModule === 'optimization' ? 'Optimizing…' : 'Optimize portfolio'}
-          </button>
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {(
+              [
+                { key: 'market_data', label: '1. Market data' },
+                { key: 'return_risk', label: '2. Returns & beta' },
+                { key: 'optimization', label: '3. Optimization' },
+                { key: 'risk_metrics', label: '4. VaR & ES' },
+              ] as const
+            ).map((step) => {
+              const resStatus = results[step.key]?.status;
+              const isRunning = runningModule === step.key;
+              const statusText = isRunning
+                ? 'Running…'
+                : resStatus === 'ok'
+                ? 'Up to date'
+                : resStatus === 'infeasible'
+                ? 'Infeasible'
+                : resStatus === 'error'
+                ? 'Error'
+                : step.key === 'optimization' && results.required_return?.status !== 'ok'
+                ? 'Needs schedule'
+                : tickers.length === 0
+                ? 'Enter tickers'
+                : 'Queued';
+              return (
+                <div
+                  key={step.key}
+                  className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs"
+                >
+                  <div className="font-semibold text-[var(--text-secondary)]">{step.label}</div>
+                  <div
+                    className={`mt-0.5 font-medium ${
+                      isRunning || resStatus === 'ok'
+                        ? 'text-[var(--text-accent)]'
+                        : resStatus === 'error' || resStatus === 'infeasible'
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : 'text-[var(--text-muted)]'
+                    }`}
+                  >
+                    {statusText}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <button
+              type="button"
+              disabled={runningModule !== null}
+              onClick={() => runModelAction('market_data')}
+              className="min-h-[37px] rounded-[8px] border border-[var(--border-button)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            >
+              {runningModule === 'market_data'
+                ? 'Downloading market data…'
+                : 'Refresh market data (Auto)'}
+            </button>
+            <button
+              type="button"
+              disabled={runningModule !== null}
+              onClick={() => runModelAction('return_risk')}
+              className="min-h-[37px] rounded-[8px] border border-[var(--border-button)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            >
+              {runningModule === 'return_risk'
+                ? 'Estimating returns & beta…'
+                : 'Refresh returns & beta (Auto)'}
+            </button>
+            <button
+              type="button"
+              disabled={runningModule !== null}
+              onClick={() => runModelAction('optimization')}
+              className="min-h-[37px] rounded-[8px] border border-[var(--border-button)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            >
+              {runningModule === 'optimization'
+                ? 'Optimizing portfolio…'
+                : 'Refresh optimization (Auto)'}
+            </button>
+          </div>
+          <p className="text-[11px] text-[var(--text-muted)]">
+            Market data, return/beta estimation, optimization, and portfolio risk update
+            automatically when you change tickers or settings (once your cash-flow schedule is
+            built). Use the refresh buttons only if you want to force a manual re-fetch.
+          </p>
         </div>
 
         <ResultExpander moduleName="market_data" result={results.market_data} />
-        {results.market_data?.status === 'ok' &&
-          Array.isArray(results.market_data.dropped_tickers) &&
-          results.market_data.dropped_tickers.length > 0 && (
-            <div className="rounded-[9px] border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/50 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
-              <strong>Dropped tickers (missing data or YTM):</strong>{' '}
-              {results.market_data.dropped_tickers
-                .map((d: any) => `${d.ticker} (${d.reason})`)
-                .join(' · ')}
+        {droppedTickers.length > 0 && (
+          <div className="space-y-2.5 rounded-[10px] border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs text-amber-950 dark:text-amber-100">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <strong className="text-[13px]">
+                  Ticker issue{droppedTickers.length > 1 ? 's' : ''} found
+                </strong>
+                <p className="mt-0.5 text-[11px] text-amber-900/90 dark:text-amber-200/90">
+                  These tickers were kept in your list so you can edit the symbol, adjust its asset
+                  class above, or remove it.
+                </p>
+              </div>
+              {droppedTickers.length > 1 && (
+                <button
+                  type="button"
+                  disabled={runningModule !== null}
+                  onClick={() => handleRemoveAllDropped(droppedTickers)}
+                  className="rounded-[7px] border border-amber-400 dark:border-amber-600 bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-semibold text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-900/40 disabled:opacity-50"
+                >
+                  Remove all invalid
+                </button>
+              )}
             </div>
-          )}
+            <div className="space-y-2">
+              {droppedTickers.map((d) => {
+                const upper = String(d.ticker).toUpperCase();
+                const editVal = tickerEdits[upper] ?? upper;
+                return (
+                  <div
+                    key={upper}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-amber-200 dark:border-amber-800/70 bg-[var(--bg-surface)] px-3 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <span className="font-mono font-bold text-[var(--text-primary)]">{upper}</span>
+                      <span className="mx-1.5 text-[var(--text-muted)]">·</span>
+                      <span className="text-[var(--text-secondary)]">{d.reason}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <input
+                        type="text"
+                        aria-label={`Replacement ticker for ${upper}`}
+                        value={editVal}
+                        onChange={(e) =>
+                          setTickerEdits((prev) => ({
+                            ...prev,
+                            [upper]: e.target.value,
+                          }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleFixTicker(upper);
+                          }
+                        }}
+                        placeholder="New ticker"
+                        className="h-7 w-28 rounded border border-[var(--border-input)] bg-[var(--bg-input)] px-2 font-mono text-xs uppercase text-[var(--text-primary)]"
+                      />
+                      <button
+                        type="button"
+                        disabled={runningModule !== null || !editVal.trim()}
+                        onClick={() => handleFixTicker(upper)}
+                        className="h-7 rounded-[6px] border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-2.5 text-[11px] font-semibold text-[var(--text-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                      >
+                        Fix &amp; retry
+                      </button>
+                      <button
+                        type="button"
+                        disabled={runningModule !== null}
+                        onClick={() => handleRemoveTicker(upper)}
+                        className="h-7 rounded-[6px] border border-[var(--border-input)] bg-[var(--bg-subtle)] px-2.5 text-[11px] font-semibold text-[var(--text-secondary)] hover:bg-red-50 hover:text-red-700 hover:border-red-300 dark:hover:bg-red-950/40 dark:hover:text-red-300 disabled:opacity-50"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <ResultExpander moduleName="return_risk" result={results.return_risk} />
         <ResultExpander moduleName="optimization" result={results.optimization} />
 
@@ -357,9 +602,20 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
               }}
             />
             <p className="text-xs text-[var(--text-muted)]">
-              <M>
-                <Var sym="α" /> &lt; −2.5%
-              </M>{' '}
+              {(() => {
+                const val = state.short_alpha_pct ?? -2.5;
+                const abs = Math.abs(val);
+                const formatted = Number.isInteger(abs)
+                  ? String(abs)
+                  : String(Number(abs.toFixed(2)));
+                const sign = val < 0 ? '−' : '';
+                return (
+                  <M>
+                    <Var sym="α" /> &lt; {sign}
+                    {formatted}%
+                  </M>
+                );
+              })()}{' '}
               flags a short signal; a short is eligible only when the client also allows it.
               Remaining assets are left to the optimizer; no short is forced.
             </p>
@@ -367,11 +623,12 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
         )}
 
         <PlainEnglishNote>
-          Here you list the stocks and bond funds you&apos;re considering, download real market
-          prices and safe government bond rates, and let the math find the steadiest mix that still
-          aims for your required return.
+          Here you list the stocks, ETFs, US Treasuries, bond funds, gold or commodity holdings,
+          and alternatives you&apos;re considering, download real market prices and safe government
+          bond rates, and let the math find the steadiest mix that still aims for your required
+          return.
         </PlainEnglishNote>
-      </Expander>
+      </section>
 
       {state.demo && (
         <div className="rounded-[9px] border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/50 px-4 py-2.5 text-xs font-medium text-amber-900 dark:text-amber-200">
@@ -443,7 +700,8 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
               <Charts rows={classSummary} title="Asset allocation" />
               <PlainEnglishNote>
                 This chart shows how your investment money is split between stocks (for growth),
-                bonds (for steadiness), and cash. At the top, Expected return is what this mix aims
+                bonds (for steadiness), gold or commodities (for inflation protection), alternatives,
+                and cash (held in US Treasuries). At the top, Expected return is what this mix aims
                 to earn each year, Beta compares its ups and downs to the overall market (1.0 moves
                 with the market), and the Sharpe ratio measures how much reward you get for the
                 bumpiness—higher is better.
@@ -456,12 +714,12 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                 </h3>
                 <p className="mt-1 text-xs text-[var(--text-muted)]">
                   Base-currency reporting includes FX. Listing currency alone does not measure
-                  economic currency exposure.
+                  economic currency exposure. {state.currency} cash is held as cash in US Treasuries.
                 </p>
-                {Array.isArray(r.currency_exposure) && r.currency_exposure.length > 0 ? (
+                {liveCurrencyExposure.length > 0 ? (
                   <div className="mt-2 space-y-1.5">
                     <DataTable
-                      rows={r.currency_exposure}
+                      rows={liveCurrencyExposure}
                       formatHeader={(c) => {
                         if (c === 'portfolio_weight') return <>Weight (<Var sym="w" />)</>;
                         if (c === 'net_unhedged_fx_weight')
@@ -497,10 +755,10 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                   </div>
                 )}
                 <PlainEnglishNote>
-                  If you spend Canadian dollars at home but own US stocks, swings in the USD/CAD
-                  exchange rate change your balance even if the stock price doesn&apos;t budge. This
-                  table shows how much is exposed to foreign currency moves versus locked in with a
-                  currency hedge.
+                  If you spend Canadian dollars at home (with cash reserves held in US Treasuries)
+                  and own US stocks, swings in the USD/CAD exchange rate change your balance even if
+                  the stock price doesn&apos;t budge. This table shows how much is exposed to
+                  foreign currency moves versus locked in with a currency hedge.
                 </PlainEnglishNote>
               </div>
 
@@ -520,7 +778,9 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                 >
                   {runningModule === 'benchmark'
                     ? 'Calculating…'
-                    : 'Calculate benchmark comparison'}
+                    : results.benchmark?.status === 'ok'
+                    ? 'Benchmark · Auto (Refresh)'
+                    : 'Calculate benchmark comparison (Auto)'}
                 </button>
                 <div className="mt-2 space-y-2">
                   <ResultExpander moduleName="benchmark" result={results.benchmark} />
@@ -539,13 +799,22 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
           </div>
         ) : (
           <div className="space-y-4 pt-2">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div
+              className={`grid grid-cols-1 gap-4 ${
+                commodityOrAltRows.length > 0 ? 'md:grid-cols-3' : 'md:grid-cols-2'
+              }`}
+            >
               <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
                 <Charts rows={equityRows} title="Individual equity composition" />
               </div>
               <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
                 <Charts rows={bondRows} title="Individual bond composition" />
               </div>
+              {commodityOrAltRows.length > 0 && (
+                <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+                  <Charts rows={commodityOrAltRows} title="Commodity & alternative composition" />
+                </div>
+              )}
             </div>
 
             <DataTable
@@ -581,10 +850,11 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
             </p>
             {r.rationale && <p className="text-sm text-[var(--text-primary)]">{r.rationale}</p>}
             <PlainEnglishNote>
-              This breaks down every individual stock and bond fund inside your plan. “Long” means
-              owning shares expecting them to grow; “Short” (only when allowed) means betting a weak
-              stock will fall. Alpha tells you whether a stock is expected to earn more (+) or less
-              (−) than another investment with the same market risk.
+              This breaks down every individual stock, bond fund, gold/commodity holding, and
+              alternative inside your plan. “Long” means owning assets expecting them to gain value;
+              “Short” (only when allowed for equities) means betting a weak stock will fall. Alpha
+              tells you whether a stock is expected to earn more (+) or less (−) than another
+              investment with the same market risk.
             </PlainEnglishNote>
           </div>
         )
