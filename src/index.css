@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+:root {
+  --primary-color: #075dff;
+  --text-color: #102447;
+  --background-color: #f5f8ff;
+  --secondary-background-color: #edf4ff;
+}
+
+html {
+  font-size: 16px;
+}
+
+body {
+  background: #f5f8ff;
+  color: #102447;
+  font-family: Arial, Helvetica, sans-serif;
+  margin: 0;
+}
+
+.universal-sidebar {
+  background: linear-gradient(155deg, #102c59 0%, #061a3d 100%);
+}
+
+.universal-metric {
+  background: linear-gradient(135deg, #ffffff, #f1f6ff);
+  border: 1px solid #d4e1f6;
+  border-radius: 10px;
+}
